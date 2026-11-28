@@ -18,6 +18,7 @@ export default function AdminProvidersPage() {
   const [providers, setProviders] = useState<Provider[] | null>(null);
   const [form, setForm] = useState({ name: '', kind: 'custom', baseUrl: '', apiKey: '' });
   const [keyInputs, setKeyInputs] = useState<Record<string, string>>({});
+  const [urlInputs, setUrlInputs] = useState<Record<string, string>>({});
   const [loading, setLoading] = useState(false);
   const [catalogOpen, setCatalogOpen] = useState(false);
   const [purgeOpen, setPurgeOpen] = useState(false);
@@ -68,6 +69,7 @@ export default function AdminProvidersPage() {
     try {
       const d = await api<{ provider: { name: string } }>(`/api/admin/providers/${id}`, { method: 'PATCH', body: JSON.stringify(data) });
       if (data.apiKey) setKeyInputs((k) => ({ ...k, [id]: '' }));
+      if (data.baseUrl !== undefined) setUrlInputs((u) => ({ ...u, [id]: '' }));
       toast(`Saved: ${d.provider.name}`, 'success');
       await load();
       if (data.apiKey) {
@@ -216,6 +218,10 @@ export default function AdminProvidersPage() {
             <div className="mt-4 flex flex-wrap items-center gap-2">
               <input className="input max-w-xs py-1.5 text-sm" type="password" placeholder="Replace key…" value={keyInputs[p.id] ?? ''} onChange={(e) => setKeyInputs((k) => ({ ...k, [p.id]: e.target.value }))} />
               <button className="btn-ghost px-4 py-1.5 text-xs" disabled={!keyInputs[p.id]} onClick={() => patch(p.id, { apiKey: keyInputs[p.id] })}>Save key</button>
+            </div>
+            <div className="mt-2 flex flex-wrap items-center gap-2">
+              <input className="input max-w-md py-1.5 text-sm" placeholder="Replace base URL…" value={urlInputs[p.id] ?? ''} onChange={(e) => setUrlInputs((u) => ({ ...u, [p.id]: e.target.value }))} />
+              <button className="btn-ghost px-4 py-1.5 text-xs" disabled={!urlInputs[p.id]} onClick={() => patch(p.id, { baseUrl: urlInputs[p.id] })}>Save URL</button>
             </div>
             {p.models.length > 0 && <p className="mt-3 text-xs text-ink-soft dark:text-white/55">Models: {p.models.map((m) => m.slug).join(', ')}</p>}
           </div>
