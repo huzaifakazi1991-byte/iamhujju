@@ -10,8 +10,8 @@ const VIDEO_TIMEOUT_MS = 600_000;
 
 export const IMAGE_FLAT_COST = FLAT_COST;
 
-function imageContent(url: string, note: string | null): string {
-  return `[[image:${url}]]${note ? `\n\n${note}` : ''}`;
+function imageContent(url: string, note: string | null, kind: ImageKind): string {
+  return `[[${kind}:${url}]]${note ? `\n\n${note}` : ''}`;
 }
 
 export async function executeImageRun(opts: {
@@ -105,7 +105,7 @@ export async function executeImageRun(opts: {
 
       if (status === 'completed' && url) {
         try {
-          await prisma.message.update({ where: { id: assistantMsg.id }, data: { content: imageContent(url, note), tokensOut: completionTokens } });
+          await prisma.message.update({ where: { id: assistantMsg.id }, data: { content: imageContent(url, note, kind), tokensOut: completionTokens } });
           await prisma.conversation.update({ where: { id: conversationId }, data: { updatedAt: new Date() } });
         } catch (err) {
           console.error('[image] persistence skipped', err);

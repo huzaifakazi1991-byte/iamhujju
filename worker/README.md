@@ -72,6 +72,17 @@ the provider configured and the first render warms a new pod.
 | `MOCK_RENDER_SECONDS` | `2` | Mock engine latency |
 | `WORKER_ALLOWED_ORIGINS` | `*` | CORS origins (comma-separated) |
 | `MAX_JOBS_KEPT` | `500` | In-memory job history bound |
+| `OUTPUT_S3_ENDPOINT` | unset | S3-compatible endpoint (e.g. `https://<account>.r2.cloudflarestorage.com`); set all five `OUTPUT_S3_*` vars to enable durable uploads |
+| `OUTPUT_S3_BUCKET` | unset | Bucket name |
+| `OUTPUT_S3_ACCESS_KEY` | unset | S3 access key id |
+| `OUTPUT_S3_SECRET_KEY` | unset | S3 secret access key |
+| `OUTPUT_S3_PUBLIC_URL` | unset | Public base URL for objects (e.g. `https://media.example.com` or the R2 public dev domain) |
+
+When `OUTPUT_S3_*` is configured, every finished render is uploaded to the
+bucket (`renders/YYYY/MM/DD/<job_id>-<model>.<ext>`) and the job returns the
+durable public URL instead of the ephemeral ComfyUI `/view` URL — outputs keep
+working after the pod stops or the GPU is reclaimed. If an upload fails, the
+worker falls back to the ComfyUI URL and logs the error.
 
 The job store is in-memory and per-process — a scaffold, not a cluster queue.
 For multi-worker or durable operation, swap `record_job`/`JOBS` for Redis or a

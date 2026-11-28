@@ -84,7 +84,7 @@ function IconUndo() {
 
 type Model = { id: string; slug: string; displayName: string; provider: string; capability: string; tierRequired: string; contextWindow: number; maxOutputTokens: number };
 type Conversation = { id: string; title: string | null; updatedAt: string };
-type Msg = { role: 'user' | 'assistant' | 'system'; content: string; files?: string[]; imageUrl?: string; note?: string };
+type Msg = { role: 'user' | 'assistant' | 'system'; content: string; files?: string[]; imageUrl?: string; videoUrl?: string; note?: string };
 type Attachment =
   | { id: string; kind: 'text'; name: string; data: string; truncated: boolean }
   | { id: string; kind: 'image'; name: string; data: string };
@@ -210,9 +210,16 @@ export function ChatClient() {
       const d = await api<{ conversation: { id: string; messages: { role: string; content: string }[] } }>(`/api/conversations/${id}`);
       setConversationId(id);
       setMessages(d.conversation.messages.map((m) => {
-        const img = /^\[\[image:(.*?)\]\]/.exec(m.content);
-        if (img) {
-          return { role: m.role as Msg['role'], content: m.content.slice(img[0].length).trim(), imageUrl: img[1], note: m.content.slice(img[0].length).trim() || undefined };
+        const media = /^\[\[(image|video):(.*?)\]\]/.exec(m.content);
+        if (media) {
+          const rest = m.content.slice(media[0].length).trim();
+          const isVideo = media[1] === 'video' || media[2].toLowerCase().includes('.mp4');
+          return {
+            role: m.role as Msg['role'],
+            content: rest,
+            ...(isVideo ? { videoUrl: media[2] } : { imageUrl: media[2] }),
+            note: rest || undefined,
+          };
         }
         return { role: m.role as Msg['role'], content: m.content };
       }));
@@ -455,7 +462,8 @@ export function ChatClient() {
                 : [{ id: ev.conversationId as string, title: prompt.slice(0, 60), updatedAt: new Date().toISOString() }, ...c],
             );
           } else if (type === 'image' && typeof ev.url === 'string') {
-            setMessages([...history, { role: 'assistant', content: String(ev.note ?? ''), imageUrl: ev.url, note: ev.note ? String(ev.note) : undefined }]);
+            const isVideo = ev.kind === 'video';
+            setMessages([...history, { role: 'assistant', content: String(ev.note ?? ''), ...(isVideo ? { videoUrl: ev.url } : { imageUrl: ev.url }), note: ev.note ? String(ev.note) : undefined }]);
           } else if (type === 'done') {
             handleDone(ev);
             if (ev.status === 'error' && typeof ev.error === 'string') toast(ev.error, 'error');
@@ -644,10 +652,21 @@ export function ChatClient() {
                       )}
                       <p className="whitespace-pre-wrap text-[0.95rem] leading-relaxed">{m.content}</p>
                     </>
+                  ) : m.videoUrl ? (
+                    <div className="space-y-2">
+                      <video src={m.videoUrl} controls playsInline preload="metadata" className="max-w-md rounded-2xl border border-black/8 shadow-lg dark:border-white/10" />
+                      <div className="flex items-center gap-3">
+                        <a href={m.videoUrl} download target="_blank" rel="noreferrer" className="btn-ghost px-3 py-1 text-xs">⬇ Download video</a>
+                      </div>
+                      {m.note && <p className="text-body-soft text-xs">{m.note}</p>}
+                    </div>
                   ) : m.imageUrl ? (
                     <div className="space-y-2">
                       {/* eslint-disable-next-line @next/next/no-img-element */}
                       <img src={m.imageUrl} alt={m.note || 'Generated image'} className="max-w-md rounded-2xl border border-black/8 shadow-lg dark:border-white/10" loading="lazy" />
+                      <div className="flex items-center gap-3">
+                        <a href={m.imageUrl} download target="_blank" rel="noreferrer" className="btn-ghost px-3 py-1 text-xs">⬇ Download image</a>
+                      </div>
                       {m.note && <p className="text-body-soft text-xs">{m.note}</p>}
                     </div>
                   ) : <Markdown content={m.content} />}
