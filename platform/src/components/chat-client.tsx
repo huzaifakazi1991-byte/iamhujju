@@ -11,6 +11,25 @@ import { findGalleryTemplate } from '@/lib/gallery';
 
 import type { StreamContentPart } from '@/lib/client';
 
+function renderStage(mode: 'image' | 'video', seconds: number): string {
+  if (mode === 'video') {
+    if (seconds < 8) return 'Understanding your prompt…';
+    if (seconds < 25) return 'Waking up the GPU and loading the model…';
+    if (seconds < 120) return 'Rendering frames on the GPU…';
+    if (seconds < 240) return 'Still rendering — good videos take a few minutes…';
+    return 'Almost there — polishing the final cut…';
+  }
+  if (seconds < 6) return 'Understanding your prompt…';
+  if (seconds < 20) return 'Painting your image…';
+  return 'Adding the finishing touches…';
+}
+
+function fmtElapsed(totalSeconds: number): string {
+  const m = Math.floor(totalSeconds / 60);
+  const s = totalSeconds % 60;
+  return m > 0 ? `${m}m ${String(s).padStart(2, '0')}s` : `${s}s`;
+}
+
 function ModePrefill({ onApply }: { onApply: (mode: string) => void }) {
   const params = useSearchParams();
   const applied = useRef<string | null>(null);
@@ -94,6 +113,7 @@ export function ChatClient() {
   const [messages, setMessages] = useState<Msg[]>([]);
   const [input, setInput] = useState('');
   const [streaming, setStreaming] = useState(false);
+  const [elapsed, setElapsed] = useState(0);
   const [sidebarOpen, setSidebarOpen] = useState(false);
   const [usage, setUsage] = useState<Usage | null>(null);
   const [attachments, setAttachments] = useState<Attachment[]>([]);
@@ -102,6 +122,13 @@ export function ChatClient() {
   const [linkBusy, setLinkBusy] = useState(false);
   const fileInputRef = useRef<HTMLInputElement>(null);
   const composerRef = useRef<HTMLTextAreaElement>(null);
+
+  useEffect(() => {
+    if (!streaming) { setElapsed(0); return; }
+    const started = Date.now();
+    const timer = setInterval(() => setElapsed(Math.floor((Date.now() - started) / 1000)), 1000);
+    return () => clearInterval(timer);
+  }, [streaming]);
   const folderInputRef = useRef<HTMLInputElement>(null);
   const abortRef = useRef<AbortController | null>(null);
   const bottomRef = useRef<HTMLDivElement>(null);
@@ -667,9 +694,15 @@ export function ChatClient() {
             {streaming && lastIsUser && (
               <div className="mb-5 flex justify-start">
                 <div className="glass bubble-assistant bubble px-4 py-3">
-                  <div className="typing-indicator" role="status" aria-label="Assistant is typing">
+                  <div className="typing-indicator" role="status" aria-label={mode === 'chat' ? 'Assistant is typing' : mode === 'video' ? 'Video is generating' : 'Image is generating'}>
                     <span /><span /><span />
                   </div>
+                  {mode !== 'chat' && (
+                    <p className="mt-2 text-xs text-ink-soft dark:text-white/55">
+                      {mode === 'video' ? '🎬' : '🖼️'} {renderStage(mode, elapsed)}
+                      <span className="ml-1.5 tabular-nums opacity-70">· {fmtElapsed(elapsed)}</span>
+                    </p>
+                  )}
                 </div>
               </div>
             )}
