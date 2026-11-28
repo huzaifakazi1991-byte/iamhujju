@@ -41,6 +41,44 @@ class Job:
 JOBS: dict[str, Job] = {}
 JOBS_LOCK = asyncio.Lock()
 MAX_JOBS_KEPT = int(os.environ.get("MAX_JOBS_KEPT", "500"))
+S3_ENDPOINT = os.environ.get("OUTPUT_S3_ENDPOINT", "").rstrip("/")
+S3_BUCKET = os.environ.get("OUTPUT_S3_BUCKET", "")
+S3_ACCESS_KEY = os.environ.get("OUTPUT_S3_ACCESS_KEY", "")
+S3_SECRET_KEY = os.environ.get("OUTPUT_S3_SECRET_KEY", "")
+S3_PUBLIC_URL = os.environ.get("OUTPUT_S3_PUBLIC_URL", "").rstrip("/")
+
+
+def s3_configured() -> bool:
+    return bool(S3_ENDPOINT and S3_BUCKET and S3_ACCESS_KEY and S3_SECRET_KEY and S3_PUBLIC_URL)
+
+
+def upload_to_s3(key: str, data: bytes, content_type: str) -> str:
+    import boto3
+
+    client = boto3.client(
+        "s3",
+        endpoint_url=S3_ENDPOINT,
+        aws_access_key_id=S3_ACCESS_KEY,
+        aws_secret_access_key=S3_SECRET_KEY,
+        region_name="auto",
+    )
+    client.put_object(Bucket=S3_BUCKET, Key=key, Body=data, ContentType=content_type)
+    return f"{S3_PUBLIC_URL}/{key}"
+
+
+CONTENT_TYPES = {"mp4": "video/mp4", "png": "image/png", "jpg": "image/jpeg", "jpeg": "image/jpeg", "webp": "image/webp", "gif": "image/gif"}
+
+
+async def persist_output(client: "httpx.AsyncClient", view_url: str, filename: str, job: Job) -> str:
+    res = await client.get(view_url)
+    res.raise_for_status()
+    ext = os.path.splitext(filename)[1].lstrip(".").lower() or "bin"
+    key = f"renders/{time.strftime('%Y/%m/%d')}/{job.id}-{job.model}.{ext}"
+    try:
+        return await asyncio.to_thread(upload_to_s3, key, res.content, CONTENT_TYPES.get(ext, "application/octet-stream"))
+    except Exception as err:
+        print(f"[worker] S3 upload failed, falling back to ComfyUI URL: {err}")
+        return view_url
 
 
 class GenerateBody(BaseModel):
@@ -165,4 +203,7 @@ async def comfyui_render(job: Job) -> str:
                 for img in node.get("images", []):
                     sub = img.get("subfolder", "")
                     typ = img.get("type", "output")
-                    return f"{COMFYUI_URL}/view?filename={img['filename']}&subfolder={sub}&type={typ}"
+                    view = f"{COMFYUI_URL}/view?filename={img['filename']}&subfolder={sub}&type={typ}"
+                    if not s3_configured():
+                        return view
+                    return await persist_output(client, view, img["filename"], job)
