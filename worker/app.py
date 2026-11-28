@@ -1,0 +1,168 @@
+import asyncio
+import json
+import os
+import time
+import uuid
+from dataclasses import dataclass, field
+
+import httpx
+from fastapi import Depends, FastAPI, Header, HTTPException
+from fastapi.middleware.cors import CORSMiddleware
+from pydantic import BaseModel
+
+WORKER_KEY = os.environ.get("WORKER_KEY", "")
+ENGINE = os.environ.get("RENDER_ENGINE", "mock")
+COMFYUI_URL = os.environ.get("COMFYUI_URL", "").rstrip("/")
+COMFY_WORKFLOW_JSON = os.environ.get("COMFY_WORKFLOW_JSON", "")
+DEFAULT_MODELS = "wan-2.2-t2v,flux-schnell"
+ALLOWED_KINDS = {"image", "video"}
+
+app = FastAPI(title="iamhujju GPU worker", version="0.1.0")
+app.add_middleware(
+    CORSMiddleware,
+    allow_origins=os.environ.get("WORKER_ALLOWED_ORIGINS", "*").split(","),
+    allow_methods=["GET", "POST"],
+    allow_headers=["*"],
+)
+
+
+@dataclass
+class Job:
+    id: str
+    model: str
+    prompt: str
+    kind: str
+    status: str = "queued"
+    outputs: list[str] = field(default_factory=list)
+    error: str | None = None
+    created_at: float = field(default_factory=time.time)
+
+
+JOBS: dict[str, Job] = {}
+JOBS_LOCK = asyncio.Lock()
+MAX_JOBS_KEPT = int(os.environ.get("MAX_JOBS_KEPT", "500"))
+
+
+class GenerateBody(BaseModel):
+    model: str
+    prompt: str
+    kind: str = "image"
+
+
+def require_key(
+    x_api_key: str | None = Header(default=None),
+    authorization: str | None = Header(default=None),
+) -> None:
+    if not WORKER_KEY:
+        return
+    supplied = x_api_key or (authorization.removeprefix("Bearer ").strip() if authorization else "")
+    if supplied != WORKER_KEY:
+        raise HTTPException(status_code=401, detail="invalid worker key")
+
+
+async def record_job(job: Job) -> None:
+    async with JOBS_LOCK:
+        JOBS[job.id] = job
+        if len(JOBS) > MAX_JOBS_KEPT:
+            for old in sorted(JOBS.values(), key=lambda j: j.created_at)[: len(JOBS) - MAX_JOBS_KEPT]:
+                JOBS.pop(old.id, None)
+
+
+@app.get("/v1/health")
+def health(_: None = Depends(require_key)) -> dict:
+    active = sum(1 for j in JOBS.values() if j.status in ("queued", "processing"))
+    return {
+        "ok": True,
+        "engine": ENGINE,
+        "gpu": os.environ.get("GPU_LABEL", ""),
+        "jobs_active": active,
+        "comfyui_configured": bool(COMFYUI_URL),
+    }
+
+
+@app.get("/v1/models")
+def models(_: None = Depends(require_key)) -> dict:
+    ids = [m.strip() for m in os.environ.get("WORKER_MODELS", DEFAULT_MODELS).split(",") if m.strip()]
+    return {"data": [{"id": i} for i in ids]}
+
+
+@app.post("/v1/generate")
+async def generate(body: GenerateBody, _: None = Depends(require_key)) -> dict:
+    if body.kind not in ALLOWED_KINDS:
+        raise HTTPException(status_code=400, detail=f"kind must be one of {sorted(ALLOWED_KINDS)}")
+    if not body.prompt.strip():
+        raise HTTPException(status_code=400, detail="prompt is required")
+    job = Job(id=f"job_{uuid.uuid4().hex[:20]}", model=body.model, prompt=body.prompt, kind=body.kind)
+    await record_job(job)
+    asyncio.create_task(run_job(job))
+    return {"job_id": job.id, "status": job.status}
+
+
+@app.get("/v1/jobs/{job_id}")
+async def job_status(job_id: str, _: None = Depends(require_key)) -> dict:
+    job = JOBS.get(job_id)
+    if not job:
+        raise HTTPException(status_code=404, detail="unknown job")
+    return {"id": job.id, "status": job.status, "outputs": job.outputs, "error": job.error}
+
+
+async def run_job(job: Job) -> None:
+    job.status = "processing"
+    try:
+        if ENGINE == "comfyui":
+            job.outputs = [await comfyui_render(job)]
+        else:
+            job.outputs = [await mock_render(job)]
+        job.status = "completed"
+    except Exception as exc:
+        job.status = "failed"
+        job.error = f"{type(exc).__name__}: {exc}"[:400]
+
+
+def placeholder_svg(job: Job) -> str:
+    w, h = (1280, 720) if job.kind == "video" else (1024, 1024)
+    label = "SELF-HOSTED WORKER (MOCK ENGINE)" if ENGINE != "comfyui" else "SELF-HOSTED WORKER"
+    line = job.prompt[:70].replace("&", "&amp;").replace("<", "&lt;")
+    return (
+        f'<svg xmlns="http://www.w3.org/2000/svg" width="{w}" height="{h}">'
+        f'<rect width="{w}" height="{h}" fill="#052e16"/>'
+        f'<text x="{w // 2}" y="{h // 2 - 40}" fill="#86efac" font-family="monospace" font-size="28" text-anchor="middle">{label}</text>'
+        f'<text x="{w // 2}" y="{h // 2 + 20}" fill="#bbf7d0" font-family="monospace" font-size="22" text-anchor="middle">{line}</text>'
+        f'<text x="{w // 2}" y="{h - 24}" fill="#86efac" opacity="0.6" font-family="monospace" font-size="16" text-anchor="middle">{job.model}</text>'
+        f"</svg>"
+    )
+
+
+async def mock_render(job: Job) -> str:
+    await asyncio.sleep(float(os.environ.get("MOCK_RENDER_SECONDS", "2")))
+    return f"data:image/svg+xml;charset=utf-8,{placeholder_svg(job)}"
+
+
+def comfy_workflow(job: Job) -> dict:
+    if not COMFY_WORKFLOW_JSON:
+        raise RuntimeError("RENDER_ENGINE=comfyui requires COMFY_WORKFLOW_JSON (API-format graph with a __PROMPT__ placeholder)")
+    return json.loads(COMFY_WORKFLOW_JSON.replace("__PROMPT__", job.prompt.replace('"', "'")))
+
+
+async def comfyui_render(job: Job) -> str:
+    if not COMFYUI_URL:
+        raise RuntimeError("RENDER_ENGINE=comfyui requires COMFYUI_URL")
+    async with httpx.AsyncClient(timeout=60) as client:
+        res = await client.post(f"{COMFYUI_URL}/prompt", json={"prompt": comfy_workflow(job)})
+        res.raise_for_status()
+        prompt_id = res.json()["prompt_id"]
+        while True:
+            await asyncio.sleep(2)
+            hist = await client.get(f"{COMFYUI_URL}/history/{prompt_id}")
+            hist.raise_for_status()
+            history = hist.json()
+            if prompt_id not in history:
+                continue
+            entry = history[prompt_id]
+            if entry.get("status", {}).get("status_str") == "error":
+                raise RuntimeError("ComfyUI reported an error for this prompt")
+            for node in entry.get("outputs", {}).values():
+                for img in node.get("images", []):
+                    sub = img.get("subfolder", "")
+                    typ = img.get("type", "output")
+                    return f"{COMFYUI_URL}/view?filename={img['filename']}&subfolder={sub}&type={typ}"
