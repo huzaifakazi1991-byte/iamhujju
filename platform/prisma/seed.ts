@@ -20,6 +20,8 @@ const PLANS = PLAN_FACTS.map((f) => ({
   monthlyTokens: f.monthlyTokens,
   tokensPerMinute: f.tokensPerMinute,
   requestsPerMin: f.requestsPerMin,
+  dailyVideoRenders: f.dailyVideoRenders,
+  monthlyVideoRenders: f.monthlyVideoRenders,
   allowedModels: [] as string[],
   isFree: f.isFree,
 }));

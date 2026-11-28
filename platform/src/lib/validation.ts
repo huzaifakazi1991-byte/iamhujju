@@ -77,6 +77,7 @@ export const modelUpsertSchema = z.object({
   maxOutputTokens: z.number().int().min(16).max(100_000).default(4096),
   costPer1kInput: z.number().min(0).max(1000).default(0),
   costPer1kOutput: z.number().min(0).max(1000).default(0),
+  flatCostTokens: z.number().int().min(0).max(1_000_000).nullable().default(null),
   tierRequired: z.enum(['free', 'pro', 'business']).default('free'),
   adminEnabled: z.boolean().default(false),
   displayOrder: z.number().int().min(0).max(10000).default(0),
@@ -92,6 +93,8 @@ export const planUpdateSchema = z.object({
   monthlyTokens: z.number().int().min(0).max(10_000_000_000).optional(),
   tokensPerMinute: z.number().int().min(60).max(10_000_000).optional(),
   requestsPerMin: z.number().int().min(1).max(100000).optional(),
+  dailyVideoRenders: z.number().int().min(0).max(100_000).optional(),
+  monthlyVideoRenders: z.number().int().min(0).max(1_000_000).optional(),
   allowedModels: z.array(z.string().max(120)).max(200).optional(),
   isActive: z.boolean().optional(),
 });

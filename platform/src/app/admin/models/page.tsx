@@ -9,7 +9,7 @@ type ProviderHealth = { enabled: boolean; lastTestAt: string | null; lastTestOk:
 type ModelStats = { requests24h: number; tokens24h: number; errors24h: number; avgLatencyMs: number | null };
 type ModelRow = {
   id: string; providerId: string; slug: string; displayName: string; capability: string; contextWindow: number; maxOutputTokens: number;
-  costPer1kInput: string | number; costPer1kOutput: string | number; tierRequired: string; adminEnabled: boolean; displayOrder: number;
+  costPer1kInput: string | number; costPer1kOutput: string | number; flatCostTokens: number | null; tierRequired: string; adminEnabled: boolean; displayOrder: number;
   provider?: { name: string };
   providerName?: string;
   providerHealth?: ProviderHealth;
@@ -17,7 +17,7 @@ type ModelRow = {
 };
 type Provider = { id: string; name: string; enabled: boolean; keyConfigured: boolean };
 
-const EMPTY = { providerId: '', slug: '', displayName: '', capability: 'chat', contextWindow: 8192, maxOutputTokens: 4096, costPer1kInput: 0, costPer1kOutput: 0, tierRequired: 'free', displayOrder: 0 };
+const EMPTY = { providerId: '', slug: '', displayName: '', capability: 'chat', contextWindow: 8192, maxOutputTokens: 4096, costPer1kInput: 0, costPer1kOutput: 0, flatCostTokens: null as number | null, tierRequired: 'free', displayOrder: 0 };
 
 const CAPABILITY_LABEL: Record<string, string> = { chat: '💬 Chat', image: '🖼 Image', video: '🎬 Video', tts: '🔊 TTS' };
 
@@ -94,6 +94,7 @@ export default function AdminModelsPage() {
       maxOutputTokens: m.maxOutputTokens,
       costPer1kInput: Number(m.costPer1kInput),
       costPer1kOutput: Number(m.costPer1kOutput),
+      flatCostTokens: m.flatCostTokens,
       tierRequired: m.tierRequired,
       displayOrder: m.displayOrder,
       adminEnabled: m.adminEnabled,
@@ -261,6 +262,18 @@ export default function AdminModelsPage() {
           $/1K output tokens
           <input className="input mt-1.5" type="number" step="0.0001" min="0" value={form.costPer1kOutput} onChange={(e) => setForm({ ...form, costPer1kOutput: Number(e.target.value) })} />
         </label>
+        <label className="text-sm font-medium" title="Flat token price per successful render (image/video). Empty = kind default (image 1000, video 8000).">
+          Flat render cost (tokens)
+          <input
+            className="input mt-1.5"
+            type="number"
+            min="0"
+            max="1000000"
+            placeholder="auto"
+            value={form.flatCostTokens ?? ''}
+            onChange={(e) => setForm({ ...form, flatCostTokens: e.target.value === '' ? null : Number(e.target.value) })}
+          />
+        </label>
         <label className="text-sm font-medium" title="Ordering in the user-facing model list">
           Display order
           <input className="input mt-1.5" type="number" min="0" value={form.displayOrder} onChange={(e) => setForm({ ...form, displayOrder: Number(e.target.value) })} />
@@ -283,7 +296,8 @@ export default function AdminModelsPage() {
               <tr className="border-b border-black/5 text-xs uppercase tracking-wide text-ink-soft dark:border-white/10 dark:text-white/50">
                 <th className="px-5 py-3">Slug</th><th className="px-5 py-3">Name</th><th className="px-5 py-3">Provider</th><th className="px-5 py-3">Type</th>
                 <th className="px-5 py-3">Tier</th><th className="px-5 py-3" title="Context window · max output tokens per request">Tokens (ctx / max out)</th>
-                <th className="px-5 py-3">$ in/out per 1K</th><th className="px-5 py-3" title="Provider health · 24h requests · error rate · avg latency">Status &amp; load</th><th className="px-5 py-3">Visible</th><th className="px-5 py-3" />
+                <th className="px-5 py-3">$ in/out per 1K</th><th className="px-5 py-3" title="Flat token price per successful render">Render cost</th>
+                <th className="px-5 py-3" title="Provider health · 24h requests · error rate · avg latency">Status &amp; load</th><th className="px-5 py-3">Visible</th><th className="px-5 py-3" />
               </tr>
             </thead>
             <tbody>
@@ -296,6 +310,7 @@ export default function AdminModelsPage() {
                   <td className="px-5 py-3">{m.tierRequired}</td>
                   <td className="px-5 py-3 whitespace-nowrap text-xs">{(m.contextWindow / 1024).toFixed(0)}K / {m.maxOutputTokens.toLocaleString()}</td>
                   <td className="px-5 py-3">${Number(m.costPer1kInput).toFixed(4)} / ${Number(m.costPer1kOutput).toFixed(4)}</td>
+                  <td className="px-5 py-3 whitespace-nowrap text-xs" title="Flat token price per successful render; — = kind default">{m.flatCostTokens ?? '—'}</td>
                   <td className="px-5 py-3"><div className="flex flex-col gap-1">{healthPill(m)}{loadCell(m)}</div></td>
                   <td className="px-5 py-3">
                     <button onClick={() => toggle(m)} className={`rounded-full px-3 py-1 text-xs font-semibold ${m.adminEnabled ? 'bg-green-100 text-green-700 dark:bg-green-900 dark:text-green-200' : 'bg-black/10 dark:bg-white/10'}`}>
