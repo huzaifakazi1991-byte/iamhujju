@@ -1,0 +1,78 @@
+# Self-hosted GPU worker
+
+The render backend for the `selfhost` provider in the platform gateway. It
+exposes a small submit-then-poll HTTP API, and executes jobs either on a
+**mock engine** (no GPU, instant placeholder) or against a **ComfyUI** server
+running open-weight models (Wan 2.2, FLUX, LTX-2, HunyuanVideo…) on a rented
+spot GPU.
+
+The platform's refund-on-failure guarantee is preserved by design: a failed
+job settles 0 completion tokens, so users are never billed for a render that
+did not happen.
+
+## API (mounted under the provider base URL, e.g. `http://host:8000/v1`)
+
+| Method | Path | Purpose |
+| --- | --- | --- |
+| GET | `/v1/health` | Reachability probe — used by the admin connection test |
+| GET | `/v1/models` | OpenAI-shaped `{ data: [{ id }] }` — used by "Sync models" |
+| POST | `/v1/generate` | Submit `{ model, prompt, kind }` → `{ job_id }` |
+| GET | `/v1/jobs/{id}` | `{ status: queued\|processing\|completed\|failed, outputs, error }` |
+
+When `WORKER_KEY` is set, every request must carry it as `x-api-key` (or
+`Authorization: Bearer`); the gateway sends both from the provider's stored
+key.
+
+## Run it (no GPU needed)
+
+```sh
+cd worker
+python -m venv .venv && .venv/bin/pip install -r requirements.txt
+cp .env.example .env  # mock engine by default
+WORKER_KEY=test .venv/bin/uvicorn app:app --port 8000
+```
+
+Then in the platform: **Admin → Providers → Self-hosted GPU worker**, base URL
+`http://127.0.0.1:8000/v1`, key `test`, **Save → Sync models → Connection
+test**. Model slugs map to capabilities automatically (`wan-…` → video,
+`flux…`/`sdxl…` → image).
+
+## Run it on a spot GPU (RunPod / Vast.ai)
+
+1. Rent a GPU pod (RTX 4090 ≈ $0.30–0.50/hr) with a ComfyUI image; open-weight
+   checkpoints (Wan 2.2, FLUX.1-schnell, LTX-2) load from Hugging Face.
+2. Export the ComfyUI **API-format** workflow for your pipeline and replace the
+   prompt text with the placeholder `__PROMPT__`.
+3. Start this worker with:
+
+```sh
+RENDER_ENGINE=comfyui \
+COMFYUI_URL=http://127.0.0.1:8188 \
+COMFY_WORKFLOW_JSON="$(cat wan-t2v-workflow.json)" \
+WORKER_KEY=<shared-secret> \
+uvicorn app:app --host 0.0.0.0 --port 8000
+```
+
+4. Point the platform provider base URL at `http://<pod-ip>:8000/v1` and set
+   the same shared key as the provider API key.
+
+Scale to zero by stopping the pod when the queue is empty — the gateway keeps
+the provider configured and the first render warms a new pod.
+
+## Environment
+
+| Variable | Default | Purpose |
+| --- | --- | --- |
+| `WORKER_KEY` | unset | Shared secret; unset = open worker (local dev only) |
+| `RENDER_ENGINE` | `mock` | `mock` or `comfyui` |
+| `COMFYUI_URL` | unset | ComfyUI root, e.g. `http://127.0.0.1:8188` |
+| `COMFY_WORKFLOW_JSON` | unset | API-format workflow JSON with a `__PROMPT__` placeholder |
+| `WORKER_MODELS` | `wan-2.2-t2v,flux-schnell` | Ids served by `/v1/models` |
+| `GPU_LABEL` | unset | Free-text shown in the admin connection test |
+| `MOCK_RENDER_SECONDS` | `2` | Mock engine latency |
+| `WORKER_ALLOWED_ORIGINS` | `*` | CORS origins (comma-separated) |
+| `MAX_JOBS_KEPT` | `500` | In-memory job history bound |
+
+The job store is in-memory and per-process — a scaffold, not a cluster queue.
+For multi-worker or durable operation, swap `record_job`/`JOBS` for Redis or a
+database; the HTTP contract stays identical.

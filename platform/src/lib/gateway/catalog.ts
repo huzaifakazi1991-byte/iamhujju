@@ -158,6 +158,18 @@ export const PROVIDER_CATALOG: CatalogPlatform[] = [
     docs: 'Wafer-scale speed, OpenAI-compatible.',
   },
   {
+    kind: 'selfhost',
+    label: 'Self-hosted GPU worker (Wan · FLUX)',
+    baseUrl: 'http://127.0.0.1:8000/v1',
+    keyHint: 'shared worker key (optional)',
+    keyUrl: '',
+    suggested: [
+      { slug: 'wan-2.2-t2v', capability: 'video' },
+      { slug: 'flux-schnell', capability: 'image' },
+    ],
+    docs: 'Your own GPU worker (worker/ in the repo) running open-weight models on spot GPUs. Failed renders settle 0 tokens — refund on failure.',
+  },
+  {
     kind: 'custom',
     label: 'Custom / self-hosted',
     baseUrl: '',
@@ -175,7 +187,7 @@ export function catalogForKind(kind: string): CatalogPlatform {
 
 export function capabilityOfSlug(slug: string): CatalogCapability {
   const s = slug.toLowerCase();
-  if (/(^|[-_./])(veo|sora|kling|runway|luma|pika|wan-)/.test(s)) return 'video';
+  if (/(^|[-_./])(veo|sora|kling|runway|luma|pika|wan-|ltx-|hunyuan)/.test(s)) return 'video';
   if (/(^|[-_./])(imagen|dall-e|flux|stable-diffusion|sd3|sdxl|seedream|recraft|img-)/.test(s)) return 'image';
   return 'chat';
 }
