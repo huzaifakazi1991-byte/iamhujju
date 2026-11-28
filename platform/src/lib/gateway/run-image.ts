@@ -6,6 +6,7 @@ import { GatewayError, type ImageKind } from '@/lib/gateway/types';
 
 const FLAT_COST: Record<ImageKind, number> = { image: 1000, video: 8000 };
 const IMAGE_TIMEOUT_MS = 120_000;
+const VIDEO_TIMEOUT_MS = 600_000;
 
 export const IMAGE_FLAT_COST = FLAT_COST;
 
@@ -64,7 +65,7 @@ export async function executeImageRun(opts: {
       const onOuterAbort = () => internal.abort();
       if (opts.signal.aborted) internal.abort();
       else opts.signal.addEventListener('abort', onOuterAbort, { once: true });
-      const timer = setTimeout(() => internal.abort(), IMAGE_TIMEOUT_MS);
+      const timer = setTimeout(() => internal.abort(), kind === 'video' ? VIDEO_TIMEOUT_MS : IMAGE_TIMEOUT_MS);
 
       if (!closed) controller.enqueue(sse({ type: 'meta', conversationId, model: model.slug, usageRecordId, capability: kind }));
 
