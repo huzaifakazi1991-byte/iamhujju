@@ -118,6 +118,8 @@ model Plan {
   monthlyTokens    Int
   tokensPerMinute  Int                     // rate limit
   requestsPerMin   Int
+  dailyVideoRenders   Int     @default(0)   // completed video renders per day; 0 = uncapped
+  monthlyVideoRenders Int     @default(0)   // completed video renders per month; 0 = uncapped
   allowedModels    String[]                // model slugs; empty = all enabled
   isFree           Boolean  @default(false)
   stripePriceId    String?  @unique        // links to Stripe price
@@ -208,6 +210,7 @@ model Model {
   maxOutputTokens   Int      @default(4096)
   costPer1kInput    Decimal  @default(0)  // internal pricing multiplier
   costPer1kOutput   Decimal  @default(0)
+  flatCostTokens    Int?     // flat token price per successful render (null = kind default: image 1000, video 8000)
   tierRequired      String   @default("free")  // minimum tier slug to use it
   adminEnabled      Boolean  @default(false)   // visible to users only when true
   displayOrder      Int      @default(0)

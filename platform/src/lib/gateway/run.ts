@@ -17,6 +17,8 @@ type PlanRow = {
   allowedModels: string[];
   isFree: boolean;
   name: string;
+  dailyVideoRenders: number;
+  monthlyVideoRenders: number;
 };
 
 const TIER_RANK: Record<string, number> = { free: 0, pro: 1, business: 2 };
