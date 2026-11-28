@@ -29,6 +29,10 @@ export type PlanFact = {
   monthlyTokens: number;
   tokensPerMinute: number;
   requestsPerMin: number;
+  /** Completed AI-video renders per day; 0 = uncapped. */
+  dailyVideoRenders: number;
+  /** Completed AI-video renders per month; 0 = uncapped. */
+  monthlyVideoRenders: number;
 };
 
 export const PLAN_FACTS: readonly PlanFact[] = [
@@ -37,18 +41,21 @@ export const PLAN_FACTS: readonly PlanFact[] = [
     priceMonthlyInrPaise: 0, priceYearlyInrPaise: null,
     dailyTokens: 10_000, monthlyTokens: 100_000,
     tokensPerMinute: 6_000, requestsPerMin: 10,
+    dailyVideoRenders: 3, monthlyVideoRenders: 30,
   },
   {
     slug: 'pro', name: 'Pro', isFree: false,
     priceMonthlyInrPaise: 129_900, priceYearlyInrPaise: 1_402_900,
     dailyTokens: 200_000, monthlyTokens: 4_000_000,
     tokensPerMinute: 60_000, requestsPerMin: 60,
+    dailyVideoRenders: 0, monthlyVideoRenders: 100,
   },
   {
     slug: 'business', name: 'Business', isFree: false,
     priceMonthlyInrPaise: 899_900, priceYearlyInrPaise: 9_718_900,
     dailyTokens: 2_000_000, monthlyTokens: 40_000_000,
     tokensPerMinute: 250_000, requestsPerMin: 300,
+    dailyVideoRenders: 0, monthlyVideoRenders: 500,
   },
 ];
 

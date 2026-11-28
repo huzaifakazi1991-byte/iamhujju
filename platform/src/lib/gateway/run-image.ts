@@ -1,14 +1,40 @@
 import { prisma } from '@/lib/db';
-import { preflight, settle } from '@/lib/gateway/run';
+import { preflight, settle, resolvePlan } from '@/lib/gateway/run';
 import { adapterForProvider } from '@/lib/gateway/registry';
 import { decryptSecret } from '@/lib/crypto';
 import { GatewayError, type ImageKind } from '@/lib/gateway/types';
+import { nowUtcDayStart } from '@/lib/tokens';
 
-const FLAT_COST: Record<ImageKind, number> = { image: 1000, video: 8000 };
+import { FLAT_COST, renderCostTokens, videoCapError } from '@/lib/gateway/render-pricing';
+
 const IMAGE_TIMEOUT_MS = 120_000;
 const VIDEO_TIMEOUT_MS = 600_000;
 
 export const IMAGE_FLAT_COST = FLAT_COST;
+
+async function countCompletedVideoRenders(userId: string, since: Date): Promise<number> {
+  return prisma.usageRecord.count({
+    where: { userId, status: 'completed', createdAt: { gte: since }, Model: { capability: 'video' } },
+  });
+}
+
+async function assertVideoRenderCap(userId: string, isAdmin: boolean): Promise<void> {
+  if (isAdmin) return;
+  const plan = await resolvePlan(userId);
+  if (!plan) return;
+  if (plan.dailyVideoRenders <= 0 && plan.monthlyVideoRenders <= 0) return;
+  const monthStart = new Date(Date.UTC(new Date().getUTCFullYear(), new Date().getUTCMonth(), 1));
+  const [completedToday, completedThisMonth] = await Promise.all([
+    plan.dailyVideoRenders > 0 ? countCompletedVideoRenders(userId, nowUtcDayStart()) : Promise.resolve(0),
+    plan.monthlyVideoRenders > 0 ? countCompletedVideoRenders(userId, monthStart) : Promise.resolve(0),
+  ]);
+  const violation = videoCapError(
+    { name: plan.name, dailyVideoRenders: plan.dailyVideoRenders, monthlyVideoRenders: plan.monthlyVideoRenders },
+    completedToday,
+    completedThisMonth,
+  );
+  if (violation) throw new GatewayError(429, violation);
+}
 
 function imageContent(url: string, note: string | null): string {
   return `[[image:${url}]]${note ? `\n\n${note}` : ''}`;
@@ -35,6 +61,7 @@ export async function executeImageRun(opts: {
     throw new GatewayError(400, `"${opts.modelSlug}" is a chat model. Switch to Chat mode to use it.`);
   }
   const kind: ImageKind = model.capability === 'video' ? 'video' : 'image';
+  await assertVideoRenderCap(opts.userId, opts.isAdmin);
 
   const encoder = new TextEncoder();
   const sse = (obj: unknown) => encoder.encode(`data: ${JSON.stringify(obj)}\n\n`);
@@ -100,7 +127,7 @@ export async function executeImageRun(opts: {
         opts.signal.removeEventListener('abort', onOuterAbort);
       }
 
-      const completionTokens = status === 'completed' ? FLAT_COST[kind] : 0;
+      const completionTokens = status === 'completed' ? renderCostTokens(model.flatCostTokens, kind) : 0;
       const latencyMs = Date.now() - startedAt;
 
       if (status === 'completed' && url) {
