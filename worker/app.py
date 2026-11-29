@@ -14,6 +14,7 @@ WORKER_KEY = os.environ.get("WORKER_KEY", "")
 ENGINE = os.environ.get("RENDER_ENGINE", "mock")
 COMFYUI_URL = os.environ.get("COMFYUI_URL", "").rstrip("/")
 COMFY_WORKFLOW_JSON = os.environ.get("COMFY_WORKFLOW_JSON", "")
+COMFY_WORKFLOW_FILE = os.environ.get("COMFY_WORKFLOW_FILE", "")
 DEFAULT_MODELS = "wan-2.2-t2v,flux-schnell"
 ALLOWED_KINDS = {"image", "video"}
 
@@ -178,9 +179,13 @@ async def mock_render(job: Job) -> str:
 
 
 def comfy_workflow(job: Job) -> dict:
-    if not COMFY_WORKFLOW_JSON:
-        raise RuntimeError("RENDER_ENGINE=comfyui requires COMFY_WORKFLOW_JSON (API-format graph with a __PROMPT__ placeholder)")
-    return json.loads(COMFY_WORKFLOW_JSON.replace("__PROMPT__", job.prompt.replace('"', "'")))
+    raw = COMFY_WORKFLOW_JSON
+    if not raw and COMFY_WORKFLOW_FILE:
+        with open(COMFY_WORKFLOW_FILE) as f:
+            raw = f.read()
+    if not raw:
+        raise RuntimeError("RENDER_ENGINE=comfyui requires COMFY_WORKFLOW_JSON (or COMFY_WORKFLOW_FILE): API-format graph with a __PROMPT__ placeholder")
+    return json.loads(raw.replace("__PROMPT__", job.prompt.replace('"', "'")))
 
 
 async def comfyui_render(job: Job) -> str:
