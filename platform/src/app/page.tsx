@@ -156,7 +156,7 @@ export default function LandingPage() {
         </section>
       </main>
 
-      <footer className="border-t border-forest/8 py-8 dark:border-white/10">
+      <footer className="border-t border-forest/8 pb-24 pt-8 md:py-8 dark:border-white/10">
         <div className="text-body-soft mx-auto flex max-w-6xl flex-col items-center justify-between gap-3 px-4 text-sm sm:flex-row sm:px-6">
           <span>© {new Date().getFullYear()} IamHujju — grown, not gated.</span>
           <div className="flex flex-wrap justify-center gap-5 sm:justify-end">

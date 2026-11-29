@@ -94,12 +94,12 @@ export function Nav() {
           <Wordmark />
         </Link>
 
-        <nav className="hidden items-center gap-1 md:flex">
+        <nav className="hidden items-center gap-0.5 lg:flex">
           {links.map((l) => (
             <Link
               key={l.href}
               href={l.href}
-              className={`relative rounded-full px-3.5 py-1.5 text-sm font-medium transition-colors hover:bg-leaf/8 dark:hover:bg-leaf/10 ${pathname.startsWith(l.href) ? 'text-leaf-deep dark:text-leaf' : ''}`}
+              className={`relative shrink-0 whitespace-nowrap rounded-full px-2.5 py-1.5 text-sm font-medium transition-colors hover:bg-leaf/8 xl:px-3.5 dark:hover:bg-leaf/10 ${pathname.startsWith(l.href) ? 'text-leaf-deep dark:text-leaf' : ''}`}
             >
               {l.label}
               {pathname.startsWith(l.href) && (
@@ -108,12 +108,12 @@ export function Nav() {
             </Link>
           ))}
           {me?.role === 'ADMIN' && (
-            <Link href="/admin" className="rounded-full px-3.5 py-1.5 text-sm font-medium text-leaf-deep dark:text-leaf">Admin</Link>
+            <Link href="/admin" className="shrink-0 whitespace-nowrap rounded-full px-2.5 py-1.5 text-sm font-medium text-leaf-deep xl:px-3.5 dark:text-leaf">Admin</Link>
           )}
         </nav>
 
-        <div className="hidden items-center gap-2 md:flex">
-          <button onClick={toggleTheme} aria-label="Toggle dark mode" className="btn-ghost px-3 py-1.5 text-sm">
+        <div className="hidden shrink-0 items-center gap-2 lg:flex">
+          <button onClick={toggleTheme} aria-label="Toggle dark mode" className="btn-ghost shrink-0 px-3 py-1.5 text-sm">
             {dark ? <SunIcon /> : <MoonIcon />}
           </button>
           {loaded && me ? (
@@ -121,7 +121,7 @@ export function Nav() {
               <Link
                 href="/profile"
                 title={`${me.name?.trim() || me.email} — profile`}
-                className="group flex items-center gap-2 rounded-full border border-forest/10 py-1 pl-1 pr-3 transition-colors hover:border-leaf/40 dark:border-white/10"
+                className="group flex shrink-0 items-center gap-2 rounded-full border border-forest/10 py-1 pl-1 pr-3 transition-colors hover:border-leaf/40 dark:border-white/10"
               >
                 {me.avatarUrl ? (
                   <img src={me.avatarUrl} alt="" className="h-7 w-7 rounded-full object-cover ring-1 ring-leaf/40" />
@@ -132,17 +132,17 @@ export function Nav() {
                 )}
                 <span className="max-w-[110px] truncate text-xs font-medium">{me.name?.trim() || me.email}</span>
               </Link>
-              <button onClick={signOut} className="btn-ghost px-4 py-1.5 text-sm">Sign out</button>
+              <button onClick={signOut} className="btn-ghost shrink-0 whitespace-nowrap px-4 py-1.5 text-sm">Sign out</button>
             </>
           ) : loaded ? (
             <>
-              <Link href="/login" className="btn-ghost px-4 py-1.5 text-sm">Sign in</Link>
-              <Link href="/signup" className="btn-leaf px-4 py-1.5 text-sm">Sign up</Link>
+              <Link href="/login" className="btn-ghost shrink-0 whitespace-nowrap px-4 py-1.5 text-sm">Sign in</Link>
+              <Link href="/signup" className="btn-leaf shrink-0 whitespace-nowrap px-4 py-1.5 text-sm">Sign up</Link>
             </>
           ) : null}
         </div>
 
-        <button className="btn-ghost px-3 py-1.5 text-sm md:hidden" onClick={() => setOpen(!open)} aria-label="Menu" aria-expanded={open}>☰</button>
+        <button className="btn-ghost px-3 py-1.5 text-sm lg:hidden" onClick={() => setOpen(!open)} aria-label="Menu" aria-expanded={open}>☰</button>
       </div>
 
       <AnimatePresence>
@@ -150,7 +150,7 @@ export function Nav() {
           <>
             <motion.div
               key="nav-backdrop"
-              className="fixed inset-0 z-[36] bg-forest/35 backdrop-blur-[2px] md:hidden"
+              className="fixed inset-0 z-[36] bg-forest/35 backdrop-blur-[2px] lg:hidden"
               initial={{ opacity: 0 }}
               animate={{ opacity: 1 }}
               exit={{ opacity: 0 }}
@@ -160,7 +160,7 @@ export function Nav() {
             />
             <motion.div
               key="nav-drawer"
-              className="bg-cream/80 absolute inset-x-0 top-full z-[38] origin-top border-t border-forest/8 px-4 py-3 backdrop-blur-xl md:hidden dark:border-white/10 dark:bg-forest/80"
+              className="bg-cream/80 absolute inset-x-0 top-full z-[38] origin-top border-t border-forest/8 px-4 py-3 backdrop-blur-xl lg:hidden dark:border-white/10 dark:bg-forest/80"
               initial={{ opacity: 0, scaleY: 0.85, y: -10 }}
               animate={{ opacity: 1, scaleY: 1, y: 0 }}
               exit={{ opacity: 0, scaleY: 0.85, y: -10 }}

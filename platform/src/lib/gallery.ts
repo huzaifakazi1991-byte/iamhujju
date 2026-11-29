@@ -69,7 +69,6 @@ export const GALLERY_FOLDERS: GalleryFolder[] = [
       {
         file: 'ford-raptor-snap-reel.mp4',
         kind: 'video',
-        poster: 'car-jump-poster.jpg',
         title: 'Ford Raptor snap — stunt reel',
         why: 'The car-jump poster brought to full life: seated calmly in a golden field, a single finger snap launches a roaring orange Ford Raptor mid-air through a wall of dust behind the subject.',
         madeWith: 'AI video model (Veo / Gemini motion) — timed VFX reveal on snap',

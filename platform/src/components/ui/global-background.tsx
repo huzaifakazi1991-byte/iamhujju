@@ -60,20 +60,10 @@ export function GlobalBackground({ variant = 'page' }: { variant?: BackgroundVar
       <div
         ref={ref}
         className="absolute inset-x-0 top-0 h-[115vh] will-change-transform"
-        style={{ opacity: variant === 'app' ? 0.28 : 0.55 }}
+        style={{ opacity: variant === 'app' ? 0.65 : 1 }}
       >
-        <picture>
-          <source srcSet="/media/grove-bg-960.avif 960w, /media/grove-bg-1920.avif 1920w" sizes="100vw" type="image/avif" />
-          <source srcSet="/media/grove-bg-960.webp 960w, /media/grove-bg-1920.webp 1920w" sizes="100vw" type="image/webp" />
-          <img
-            src="/media/grove-bg-1920.webp"
-            alt=""
-            fetchPriority={variant === 'page' ? 'high' : 'low'}
-            loading={variant === 'page' ? 'eager' : 'lazy'}
-            decoding="async"
-            className="h-full w-full object-cover object-center"
-          />
-        </picture>
+        <div className="absolute -left-24 top-12 h-[32rem] w-[32rem] rounded-full bg-leaf/18 blur-[120px] dark:bg-leaf/12" />
+        <div className="absolute right-0 top-1/3 h-[28rem] w-[28rem] rounded-full bg-amber/12 blur-[120px] dark:bg-leaf-glow/10" />
       </div>
 
       <div
