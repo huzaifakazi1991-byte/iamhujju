@@ -20,7 +20,10 @@ export async function DELETE(_req: Request, ctx: { params: Promise<{ id: string 
   try {
     const admin = await requireAdmin();
     const { id } = await ctx.params;
-    await prisma.model.deleteMany({ where: { id } });
+    await prisma.$transaction(async (tx) => {
+      await tx.usageRecord.updateMany({ where: { modelId: id }, data: { modelId: null } });
+      await tx.model.deleteMany({ where: { id } });
+    });
     await prisma.adminAction.create({ data: { adminId: admin.id, action: 'delete_model', targetType: 'model', targetId: id } });
     return ok({ ok: true });
   } catch (err) { return handleError(err); }
