@@ -801,7 +801,7 @@ export function ChatClient() {
                   <span key={a.id} className="glass-soft inline-flex max-w-[240px] items-center gap-2 rounded-full py-1 pl-2 pr-3 text-xs">
                     {a.kind === 'image' ? (
                       /* eslint-disable-next-line @next/next/no-img-element */
-                      <img src={a.dataUrl} alt="" className="h-5 w-5 rounded-full object-cover ring-1 ring-leaf/30" />
+                      <img src={a.data} alt="" className="h-5 w-5 rounded-full object-cover ring-1 ring-leaf/30" />
                     ) : (
                       <span aria-hidden>📄</span>
                     )}
