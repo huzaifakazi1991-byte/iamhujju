@@ -1,6 +1,8 @@
 import asyncio
 import json
 import os
+import random
+import re
 import time
 import uuid
 from dataclasses import dataclass, field
@@ -179,14 +181,34 @@ async def mock_render(job: Job) -> str:
     return f"data:image/svg+xml;charset=utf-8,{placeholder_svg(job)}"
 
 
+WORKFLOW_DIR = os.path.join(os.path.dirname(os.path.abspath(__file__)), "workflows")
+
+
+def load_workflow_raw(candidate: str) -> str:
+    if os.path.isfile(candidate):
+        with open(candidate) as f:
+            return f.read()
+    return candidate
+
+
 def comfy_workflow(job: Job) -> dict:
-    raw = COMFY_WORKFLOW_JSON
-    if not raw and COMFY_WORKFLOW_FILE:
-        with open(COMFY_WORKFLOW_FILE) as f:
-            raw = f.read()
-    if not raw:
-        raise RuntimeError("RENDER_ENGINE=comfyui requires COMFY_WORKFLOW_JSON (or COMFY_WORKFLOW_FILE): API-format graph with a __PROMPT__ placeholder")
-    return json.loads(raw.replace("__PROMPT__", job.prompt.replace('"', "'")))
+    slug_env = "COMFY_WORKFLOW_FILE_" + re.sub(r"[^A-Za-z0-9]+", "_", job.model).upper().strip("_")
+    candidates = [
+        os.environ.get(slug_env, ""),
+        os.path.join(WORKFLOW_DIR, f"{job.model}.json"),
+        COMFY_WORKFLOW_FILE,
+        COMFY_WORKFLOW_JSON,
+    ]
+    for candidate in candidates:
+        if candidate and (os.path.isfile(candidate) or candidate.lstrip().startswith("{")):
+            raw = load_workflow_raw(candidate)
+            raw = raw.replace("__PROMPT__", job.prompt.replace('"', "'"))
+            raw = raw.replace("__SEED__", str(random.randint(0, 2**31 - 1)))
+            return json.loads(raw)
+    raise RuntimeError(
+        f"No ComfyUI workflow for model '{job.model}'. Set {slug_env}, add worker/workflows/{job.model}.json, "
+        "or set COMFY_WORKFLOW_FILE (API-format graph with a __PROMPT__ placeholder)"
+    )
 
 
 async def comfyui_render(job: Job) -> str:

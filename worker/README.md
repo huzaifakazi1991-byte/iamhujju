@@ -67,6 +67,15 @@ restarts wipe them), restarts ComfyUI and the worker, and prints the health
 check. Workflow and storage settings come from the pod's baked-in environment
 variables (`COMFY_WORKFLOW_FILE`, `OUTPUT_S3_*`) — no manual exports.
 
+### Per-model workflows
+
+Workflow resolution order for a job's model slug:
+1. Env override `COMFY_WORKFLOW_FILE_<SLUG>` (non-alphanumerics become `_`, uppercased — e.g. `COMFY_WORKFLOW_FILE_WAN_2_2_T2V`)
+2. Bundled graph `worker/workflows/<model>.json` (ships with the repo — `flux-schnell.json` included)
+3. Legacy global `COMFY_WORKFLOW_FILE` / `COMFY_WORKFLOW_JSON`
+
+Graphs support a `__SEED__` placeholder (worker injects a random seed per render) alongside `__PROMPT__`.
+
 Scale to zero by stopping the pod when the queue is empty — the gateway keeps
 the provider configured and the first render warms a new pod.
 

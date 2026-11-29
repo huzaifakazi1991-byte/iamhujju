@@ -1,0 +1,48 @@
+{
+  "4": {
+    "class_type": "CheckpointLoaderSimple",
+    "inputs": { "ckpt_name": "flux1-schnell-fp8.safetensors" },
+    "_meta": { "title": "Load flux1-schnell-fp8 checkpoint" }
+  },
+  "6": {
+    "class_type": "CLIPTextEncode",
+    "inputs": { "text": "__PROMPT__", "clip": ["4", 1] },
+    "_meta": { "title": "Positive prompt" }
+  },
+  "7": {
+    "class_type": "CLIPTextEncode",
+    "inputs": { "text": "", "clip": ["4", 1] },
+    "_meta": { "title": "Negative prompt" }
+  },
+  "8": {
+    "class_type": "EmptyLatentImage",
+    "inputs": { "width": 1024, "height": 1024, "batch_size": 1 },
+    "_meta": { "title": "Empty latent 1024x1024" }
+  },
+  "10": {
+    "class_type": "KSampler",
+    "inputs": {
+      "seed": __SEED__,
+      "steps": 4,
+      "cfg": 1.0,
+      "sampler_name": "euler",
+      "scheduler": "simple",
+      "denoise": 1.0,
+      "model": ["4", 0],
+      "positive": ["6", 0],
+      "negative": ["7", 0],
+      "latent_image": ["8", 0]
+    },
+    "_meta": { "title": "Schnell 4-step sampler" }
+  },
+  "9": {
+    "class_type": "VAEDecode",
+    "inputs": { "samples": ["10", 0], "vae": ["4", 2] },
+    "_meta": { "title": "VAE decode" }
+  },
+  "12": {
+    "class_type": "SaveImage",
+    "inputs": { "filename_prefix": "image/ComfyUI", "images": ["9", 0] },
+    "_meta": { "title": "Save image" }
+  }
+}
