@@ -27,8 +27,9 @@ pip install -q -r requirements.txt
 
 echo "[update] restarting services..."
 pkill -f "uvicorn app:app" 2>/dev/null || true
-pkill -f "ComfyUI/main.py" 2>/dev/null || true
+pkill -f "main.py --listen 0.0.0.0 --port 8188" 2>/dev/null || true
 pkill -f "autostop.py" 2>/dev/null || true
+sleep 1
 
 nohup python main.py --listen 0.0.0.0 --port 8188 > /workspace/comfyui.log 2>&1 &
 cd "$(dirname "$0")"
