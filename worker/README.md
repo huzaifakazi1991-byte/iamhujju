@@ -120,6 +120,28 @@ queued/processing or the GPU is busy, so model loading and active renders are
 safe. Log: `/workspace/autostop.log`. Models stay on the network volume, so
 restarting costs ~1-2 minutes, not a re-download.
 
+### Provider B — RunPod Serverless
+
+The same pipeline also runs as a RunPod Serverless endpoint: RunPod boots a
+container per render, ComfyUI starts inside it, models load from the attached
+network volume, and the finished file is uploaded to S3. $0 while idle and no
+pod to start/stop by hand.
+
+- `handler.py` — serverless entrypoint; reuses `app.py`'s render pipeline.
+- `Dockerfile.serverless` — image for the endpoint; built automatically by
+  `.github/workflows/worker-image.yml` on every push touching `worker/`, and
+  published to GHCR as `ghcr.io/<owner>/<repo>/gpu-worker:latest`.
+
+Endpoint input: `{"input": {"model": "...", "prompt": "...", "kind": "image|video"}}`,
+output: `{"output_url": "..."}` (or `{"error": "..."}`). The platform speaks
+this contract via the `runpod-serverless` provider kind — create a provider
+with that kind in Admin → Providers, set the base URL to
+`https://api.runpod.ai/v2/<endpoint-id>`, and paste a RunPod API key as the
+credential. Toggle the selfhost (pod) and serverless providers independently.
+
+Recommended endpoint settings: GPU type RTX 3090 (or better), max workers 1,
+idle timeout 10–20 s, network volume attached at `/runpod-volume`.
+
 The job store is in-memory and per-process — a scaffold, not a cluster queue.
 For multi-worker or durable operation, swap `record_job`/`JOBS` for Redis or a
 database; the HTTP contract stays identical.

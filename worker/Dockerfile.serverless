@@ -1,0 +1,24 @@
+# Serverless image for Provider B (RunPod Serverless).
+# Built and pushed to GHCR by .github/workflows/worker-image.yml - never build locally.
+FROM runpod/pytorch:2.2.0-cu1320-torch280-ubuntu2404
+
+WORKDIR /app
+
+COPY requirements.txt ./
+RUN pip install --no-cache-dir -r requirements.txt
+
+RUN git clone --depth 1 https://github.com/comfyanonymous/ComfyUI /opt/ComfyUI \
+ && pip install --no-cache-dir -r /opt/ComfyUI/requirements.txt \
+ && mkdir -p /runpod-volume/ComfyUI/models \
+ && rm -rf /opt/ComfyUI/models \
+ && ln -s /runpod-volume/ComfyUI/models /opt/ComfyUI/models
+
+COPY app.py handler.py ./
+COPY workflows ./workflows
+
+ENV RENDER_ENGINE=comfyui \
+    COMFYUI_URL=http://127.0.0.1:8188 \
+    COMFYUI_DIR=/opt/ComfyUI \
+    WORKER_MODELS=wan-2.2-t2v,flux-schnell
+
+CMD ["python", "-u", "handler.py"]
