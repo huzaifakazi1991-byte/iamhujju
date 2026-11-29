@@ -2,6 +2,7 @@ import { mockAdapter } from '@/lib/gateway/mock';
 import { openAICompatAdapter } from '@/lib/gateway/openai-compat';
 import { anthropicAdapter } from '@/lib/gateway/anthropic';
 import { selfHostedAdapter } from '@/lib/gateway/selfhost';
+import { runpodServerlessAdapter } from '@/lib/gateway/runpod-serverless';
 import type { ProviderAdapter } from '@/lib/gateway/types';
 
 const GEMINI_ALIASES = new Set(['gemini', 'google', 'google-ai', 'google-ai-studio', 'googleai', 'gemma']);
@@ -15,5 +16,6 @@ export function adapterForProvider(kind: string): ProviderAdapter {
   if (k === 'groq') return openAICompatAdapter({ kind: 'groq' });
   if (k === 'openai') return openAICompatAdapter({ kind: 'openai' });
   if (k === 'selfhost' || k === 'self-hosted' || k === 'gpu-worker') return selfHostedAdapter;
+  if (k === 'runpod-serverless' || k === 'serverless') return runpodServerlessAdapter;
   return openAICompatAdapter({ kind: 'custom' });
 }

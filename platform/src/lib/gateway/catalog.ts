@@ -170,6 +170,18 @@ export const PROVIDER_CATALOG: CatalogPlatform[] = [
     docs: 'Your own GPU worker (worker/ in the repo) running open-weight models on spot GPUs. Failed renders settle 0 tokens — refund on failure.',
   },
   {
+    kind: 'runpod-serverless',
+    label: 'RunPod Serverless (own GPU, scales to zero)',
+    baseUrl: 'https://api.runpod.ai/v2/ENDPOINT_ID',
+    keyHint: 'rpa_…',
+    keyUrl: 'https://console.runpod.io/user/api-keys',
+    suggested: [
+      { slug: 'wan-2.2-t2v', capability: 'video' },
+      { slug: 'flux-schnell', capability: 'image' },
+    ],
+    docs: 'Provider B: RunPod spins a GPU worker per render — $0 while idle, no pod to babysit. Replace ENDPOINT_ID in the base URL with your serverless endpoint id.',
+  },
+  {
     kind: 'custom',
     label: 'Custom / self-hosted',
     baseUrl: '',
