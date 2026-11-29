@@ -56,6 +56,17 @@ uvicorn app:app --host 0.0.0.0 --port 8000
 4. Point the platform provider base URL at `http://<pod-ip>:8000/v1` and set
    the same shared key as the provider API key.
 
+Updating the pod after a restart or a code change is one command:
+
+```bash
+cd /workspace/iamhujju-repo/worker && ./update.sh
+```
+
+It pulls the latest worker code, reinstalls both pip requirement sets (container
+restarts wipe them), restarts ComfyUI and the worker, and prints the health
+check. Workflow and storage settings come from the pod's baked-in environment
+variables (`COMFY_WORKFLOW_FILE`, `OUTPUT_S3_*`) — no manual exports.
+
 Scale to zero by stopping the pod when the queue is empty — the gateway keeps
 the provider configured and the first render warms a new pod.
 
