@@ -46,6 +46,7 @@ S3_BUCKET = os.environ.get("OUTPUT_S3_BUCKET", "")
 S3_ACCESS_KEY = os.environ.get("OUTPUT_S3_ACCESS_KEY", "")
 S3_SECRET_KEY = os.environ.get("OUTPUT_S3_SECRET_KEY", "")
 S3_PUBLIC_URL = os.environ.get("OUTPUT_S3_PUBLIC_URL", "").rstrip("/")
+S3_REGION = os.environ.get("OUTPUT_S3_REGION", "auto")
 
 
 def s3_configured() -> bool:
@@ -60,7 +61,7 @@ def upload_to_s3(key: str, data: bytes, content_type: str) -> str:
         endpoint_url=S3_ENDPOINT,
         aws_access_key_id=S3_ACCESS_KEY,
         aws_secret_access_key=S3_SECRET_KEY,
-        region_name="auto",
+        region_name=S3_REGION,
     )
     client.put_object(Bucket=S3_BUCKET, Key=key, Body=data, ContentType=content_type)
     return f"{S3_PUBLIC_URL}/{key}"
