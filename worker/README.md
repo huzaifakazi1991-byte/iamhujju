@@ -97,12 +97,28 @@ the provider configured and the first render warms a new pod.
 | `OUTPUT_S3_ACCESS_KEY` | unset | S3 access key id |
 | `OUTPUT_S3_SECRET_KEY` | unset | S3 secret access key |
 | `OUTPUT_S3_PUBLIC_URL` | unset | Public base URL for objects (e.g. `https://media.example.com` or the R2 public dev domain) |
+| `RUNPOD_API_KEY` | unset | RunPod API key; with `RUNPOD_POD_ID` set, enables idle auto-stop |
+| `RUNPOD_POD_ID` | auto | Pod id (auto-injected in RunPod containers as env) |
+| `AUTO_STOP_IDLE_MINUTES` | `10` | Continuous idle minutes before the watchdog stops the pod (`0` disables) |
+| `AUTO_STOP_CHECK_SECONDS` | `60` | Watchdog poll interval |
+| `AUTO_STOP_GPU_THRESHOLD` | `5` | GPU utilisation % below which the pod counts as idle |
 
 When `OUTPUT_S3_*` is configured, every finished render is uploaded to the
 bucket (`renders/YYYY/MM/DD/<job_id>-<model>.<ext>`) and the job returns the
 durable public URL instead of the ephemeral ComfyUI `/view` URL — outputs keep
 working after the pod stops or the GPU is reclaimed. If an upload fails, the
 worker falls back to the ComfyUI URL and logs the error.
+
+### Idle auto-stop
+
+The pod bills GPU-hours whenever it is ON, even with zero traffic. When
+`RUNPOD_API_KEY` and `RUNPOD_POD_ID` are set, `autostop.py` (launched by
+`update.sh`) polls the worker health and GPU utilisation every minute and calls
+RunPod v2 `POST /v2/pods/{id}/action` with `{"action": "stop"}` after
+`AUTO_STOP_IDLE_MINUTES` of continuous idle. It never stops while a job is
+queued/processing or the GPU is busy, so model loading and active renders are
+safe. Log: `/workspace/autostop.log`. Models stay on the network volume, so
+restarting costs ~1-2 minutes, not a re-download.
 
 The job store is in-memory and per-process — a scaffold, not a cluster queue.
 For multi-worker or durable operation, swap `record_job`/`JOBS` for Redis or a
