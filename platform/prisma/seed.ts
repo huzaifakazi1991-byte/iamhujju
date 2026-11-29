@@ -6,6 +6,7 @@ const prisma = new PrismaClient();
 
 const ADMIN_EMAIL = process.env.ADMIN_EMAIL ?? 'admin@example.com';
 const ADMIN_PASSWORD = process.env.ADMIN_PASSWORD ?? 'change-me-immediately';
+const ADMIN_PASSWORD_IS_FALLBACK = !process.env.ADMIN_PASSWORD;
 
 // Commercial plan facts live in src/lib/plans.ts — seed, pricing page and the
 // assistant prompt all consume the same object, so they can never drift apart.
@@ -46,15 +47,23 @@ const MOCK_MODELS = [
 ];
 
 async function main() {
+  if (ADMIN_PASSWORD_IS_FALLBACK) {
+    console.warn('seed: ADMIN_PASSWORD env is not set - the seed admin keeps its fallback password, which is public in the repo. Set ADMIN_PASSWORD to rotate it on every deploy.');
+  }
+
+  const adminPasswordHash = await (await import('bcryptjs')).default.hash(ADMIN_PASSWORD, 12);
   const admin = await prisma.user.upsert({
     where: { email: ADMIN_EMAIL },
-    update: { role: 'ADMIN' },
+    update: {
+      role: 'ADMIN',
+      ...(process.env.ADMIN_PASSWORD ? { passwordHash: adminPasswordHash } : {}),
+    },
     create: {
       email: ADMIN_EMAIL,
       name: 'Administrator',
       role: 'ADMIN',
       emailVerified: new Date(),
-      passwordHash: await (await import('bcryptjs')).default.hash(ADMIN_PASSWORD, 12),
+      passwordHash: adminPasswordHash,
     },
   });
 
