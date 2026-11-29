@@ -9,8 +9,17 @@ import { useToast } from '@/components/toast';
 type DirectMessage = { id: string; threadId: string; senderId: string; body: string; createdAt: string };
 type GroupMessageRow = { id: string; body: string; createdAt: string; senderId: string; sender: { id: string; name: string | null; role: string; avatarUrl: string | null } };
 type OnlineUser = { id: string; name: string | null; role: string; avatarUrl: string | null };
+type MessageAttachment = { id: string; name: string; size: number; isText: boolean; preview?: string };
 
 const PRESENCE_WINDOW_MS = 60_000;
+const MAX_MESSAGE_CHARS = 2000;
+const TEXT_EXT_RE = /\.(txt|md|json|csv|log|ts|tsx|js|jsx|py|html|css|yml|yaml|xml|sql|sh|env)$/i;
+
+function formatBytes(bytes: number) {
+  if (bytes < 1024) return `${bytes} B`;
+  if (bytes < 1024 * 1024) return `${(bytes / 1024).toFixed(1)} KB`;
+  return `${(bytes / (1024 * 1024)).toFixed(1)} MB`;
+}
 
 function initials(name: string | null, fallback: string) {
   return (name?.trim() || fallback).slice(0, 2).toUpperCase();
@@ -27,9 +36,41 @@ export default function MessagesPage() {
   const [direct, setDirect] = useState<{ messages: DirectMessage[]; me: string; owner: { name: string; online: boolean } | null } | null>(null);
   const [group, setGroup] = useState<{ messages: GroupMessageRow[]; online: OnlineUser[]; me: string } | null>(null);
   const [input, setInput] = useState('');
+  const [attachments, setAttachments] = useState<MessageAttachment[]>([]);
   const [busy, setBusy] = useState(false);
   const [chatMinimized, setChatMinimized] = useState(false);
   const bottomRef = useRef<HTMLDivElement | null>(null);
+  const fileInputRef = useRef<HTMLInputElement | null>(null);
+
+  const goBack = useCallback(() => {
+    if (window.history.length > 1) router.back();
+    else router.push('/');
+  }, [router]);
+
+  const handleFiles = useCallback(async (fileList: FileList | File[]) => {
+    const files = Array.from(fileList);
+    if (files.length === 0) return;
+    const added: MessageAttachment[] = [];
+    for (const file of files.slice(0, 5)) {
+      const isText = file.type.startsWith('text/') || file.type === 'application/json' || TEXT_EXT_RE.test(file.name);
+      let preview: string | undefined;
+      if (isText && file.size <= 256 * 1024) {
+        try {
+          preview = (await file.text()).slice(0, 1200);
+        } catch {
+          preview = undefined;
+        }
+      }
+      added.push({
+        id: `${Date.now()}-${Math.random().toString(36).slice(2, 8)}`,
+        name: file.name || 'pasted-file',
+        size: file.size,
+        isText,
+        preview,
+      });
+    }
+    setAttachments((prev) => [...prev, ...added].slice(0, 5));
+  }, []);
 
   const loadDirect = useCallback(() => api<typeof direct>('/api/threads/direct').then((d) => setDirect(d)).catch(() => undefined), []);
   const loadGroup = useCallback(() => api<typeof group>('/api/threads/group').then((d) => setGroup(d)).catch(() => undefined), []);
@@ -52,16 +93,24 @@ export default function MessagesPage() {
   useEffect(() => { bottomRef.current?.scrollIntoView({ behavior: 'smooth', block: 'end' }); }, [direct?.messages.length, group?.messages.length, tab]);
 
   async function send() {
-    const body = input.trim();
-    if (!body || busy) return;
+    const text = input.trim();
+    if ((!text && attachments.length === 0) || busy) return;
+    const attachmentParts = attachments.map((a) =>
+      a.preview
+        ? `--- Attached file: ${a.name} (${formatBytes(a.size)}) ---\n${a.preview}\n--- End ---`
+        : `[Attached file: ${a.name} (${formatBytes(a.size)})]`,
+    );
+    const body = [text, ...attachmentParts].filter(Boolean).join('\n\n').slice(0, MAX_MESSAGE_CHARS);
     setBusy(true);
+    const prevAttachments = attachments;
     try {
-      const optimisticBody = body;
       setInput('');
-      await api(tab === 'direct' ? '/api/threads/direct' : '/api/threads/group', { method: 'POST', body: JSON.stringify({ body: optimisticBody }) });
+      setAttachments([]);
+      await api(tab === 'direct' ? '/api/threads/direct' : '/api/threads/group', { method: 'POST', body: JSON.stringify({ body }) });
       if (tab === 'direct') await loadDirect(); else await loadGroup();
     } catch (err) {
-      setInput(body);
+      setInput(text);
+      setAttachments(prevAttachments);
       toast(err instanceof ApiError ? err.message : 'Message failed to send.', 'error');
     } finally { setBusy(false); }
   }
@@ -71,8 +120,31 @@ export default function MessagesPage() {
 
   return (
     <div className="mx-auto max-w-4xl">
-      <h1 className="text-2xl font-bold tracking-tight">Messages</h1>
-      <p className="mt-1 mb-5 text-sm text-ink-soft dark:text-white/60">Talk directly with Huzaifa, or open a discussion with everyone on the platform.</p>
+      <div className="mb-5 flex items-start justify-between gap-3">
+        <div>
+          <h1 className="text-2xl font-bold tracking-tight">Messages</h1>
+          <p className="mt-1 text-sm text-ink-soft dark:text-white/60">Talk directly with Huzaifa, or open a discussion with everyone on the platform.</p>
+        </div>
+        <div className="flex shrink-0 items-center gap-2">
+          <button
+            type="button"
+            onClick={goBack}
+            className="btn-ghost inline-flex items-center gap-1.5 px-3 py-1.5 text-sm"
+            aria-label="Go back"
+          >
+            ← Back
+          </button>
+          <button
+            type="button"
+            onClick={goBack}
+            className="btn-ghost flex h-9 w-9 items-center justify-center rounded-full text-base"
+            aria-label="Close messages"
+            title="Close messages"
+          >
+            ✕
+          </button>
+        </div>
+      </div>
 
       <div className="glass mb-4 flex rounded-full p-1" role="tablist" aria-label="Message tabs">
         {([['direct', 'Support · Huzaifa'], ['group', 'Community']] as const).map(([key, label]) => (
@@ -169,16 +241,68 @@ export default function MessagesPage() {
           })}
           <div ref={bottomRef} />
         </div>
-        <form className="flex gap-2 border-t border-black/5 p-3 sm:p-4 dark:border-white/10" onSubmit={(e) => { e.preventDefault(); void send(); }}>
-          <input
-            className="input flex-1 min-w-0"
-            placeholder={tab === 'direct' ? 'Message Huzaifa — tokens, support, anything…' : 'Share something with the community…'}
-            value={input}
-            maxLength={2000}
-            onChange={(e) => setInput(e.target.value)}
-            aria-label="Message"
-          />
-          <button className="btn-leaf shrink-0 px-5 py-2.5 text-sm" disabled={busy || !input.trim()}>{busy ? '…' : 'Send'}</button>
+        <form
+          className="border-t border-black/5 p-3 sm:p-4 dark:border-white/10"
+          onSubmit={(e) => { e.preventDefault(); void send(); }}
+          onDragOver={(e) => e.preventDefault()}
+          onDrop={(e) => {
+            e.preventDefault();
+            if (e.dataTransfer.files?.length) void handleFiles(e.dataTransfer.files);
+          }}
+        >
+          {attachments.length > 0 && (
+            <div className="mb-2 flex flex-wrap gap-1.5">
+              {attachments.map((a) => (
+                <span key={a.id} className="inline-flex items-center gap-1.5 rounded-full border border-leaf/30 bg-leaf/10 px-2.5 py-1 text-xs">
+                  <span>{a.isText ? '📄' : '📎'} {a.name} ({formatBytes(a.size)})</span>
+                  <button
+                    type="button"
+                    aria-label={`Remove ${a.name}`}
+                    className="text-red-500 hover:text-red-400"
+                    onClick={() => setAttachments((prev) => prev.filter((x) => x.id !== a.id))}
+                  >
+                    ✕
+                  </button>
+                </span>
+              ))}
+            </div>
+          )}
+          <div className="flex gap-2">
+            <input
+              ref={fileInputRef}
+              type="file"
+              multiple
+              hidden
+              onChange={(e) => {
+                if (e.target.files?.length) void handleFiles(e.target.files);
+                e.target.value = '';
+              }}
+            />
+            <button
+              type="button"
+              onClick={() => fileInputRef.current?.click()}
+              className="btn-ghost shrink-0 px-3 py-2.5 text-base"
+              title="Attach or paste files"
+              aria-label="Attach files"
+            >
+              📎
+            </button>
+            <input
+              className="input flex-1 min-w-0"
+              placeholder={tab === 'direct' ? 'Message Huzaifa — type or paste files…' : 'Share something or paste files with the community…'}
+              value={input}
+              maxLength={MAX_MESSAGE_CHARS}
+              onChange={(e) => setInput(e.target.value)}
+              onPaste={(e) => {
+                if (e.clipboardData.files?.length) {
+                  e.preventDefault();
+                  void handleFiles(e.clipboardData.files);
+                }
+              }}
+              aria-label="Message"
+            />
+            <button className="btn-leaf shrink-0 px-5 py-2.5 text-sm" disabled={busy || (!input.trim() && attachments.length === 0)}>{busy ? '…' : 'Send'}</button>
+          </div>
         </form>
       </div>
       )}
