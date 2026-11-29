@@ -117,6 +117,7 @@ def health(_: None = Depends(require_key)) -> dict:
         "gpu": os.environ.get("GPU_LABEL", ""),
         "jobs_active": active,
         "comfyui_configured": bool(COMFYUI_URL),
+        "s3_configured": s3_configured(),
     }
 
 
