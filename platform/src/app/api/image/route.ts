@@ -3,7 +3,7 @@ import { imageSchema } from '@/lib/validation';
 import { executeImageRun } from '@/lib/gateway/run-image';
 import { GatewayError } from '@/lib/gateway/types';
 
-export const maxDuration = 180;
+export const maxDuration = 800;
 
 export async function POST(req: Request) {
   try {

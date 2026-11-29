@@ -8,7 +8,7 @@ import { nowUtcDayStart } from '@/lib/tokens';
 import { FLAT_COST, renderCostTokens, videoCapError } from '@/lib/gateway/render-pricing';
 
 const IMAGE_TIMEOUT_MS = 120_000;
-const VIDEO_TIMEOUT_MS = 600_000;
+const VIDEO_TIMEOUT_MS = 1_200_000;
 
 export const IMAGE_FLAT_COST = FLAT_COST;
 
