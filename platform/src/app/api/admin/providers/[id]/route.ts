@@ -28,9 +28,14 @@ export async function DELETE(_req: Request, ctx: { params: Promise<{ id: string 
   try {
     const admin = await requireAdmin();
     const { id } = await ctx.params;
-    const inUse = await prisma.model.count({ where: { providerId: id, adminEnabled: true } });
-    if (inUse > 0) return fail(409, 'Disable or remove this provider\u2019s models first.');
-    await prisma.provider.delete({ where: { id } });
+    const provider = await prisma.provider.findUnique({ where: { id }, include: { models: { select: { id: true } } } });
+    if (!provider) return fail(404, 'Provider not found.');
+    const modelIds = provider.models.map((m) => m.id);
+    await prisma.$transaction(async (tx) => {
+      await tx.usageRecord.updateMany({ where: { modelId: { in: modelIds } }, data: { modelId: null } });
+      await tx.model.deleteMany({ where: { providerId: id } });
+      await tx.provider.delete({ where: { id } });
+    });
     await prisma.adminAction.create({ data: { adminId: admin.id, action: 'delete_provider', targetType: 'provider', targetId: id } });
     return ok({ ok: true });
   } catch (err) { return handleError(err); }
