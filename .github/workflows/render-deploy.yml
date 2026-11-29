@@ -1,0 +1,28 @@
+name: render-deploy
+
+on:
+  push:
+    branches: [main]
+    paths:
+      - "platform/**"
+      - ".github/workflows/render-deploy.yml"
+  workflow_dispatch:
+
+jobs:
+  trigger-render:
+    runs-on: ubuntu-latest
+    env:
+      RENDER_DEPLOY_HOOK: ${{ secrets.RENDER_DEPLOY_HOOK }}
+    steps:
+      - name: Trigger Render deploy hook
+        if: ${{ env.RENDER_DEPLOY_HOOK != '' }}
+        run: |
+          echo "Triggering iamhujju-platform deploy on Render..."
+          http_code=$(curl -fsS -o /tmp/render-resp.txt -w "%{http_code}" -X POST "$RENDER_DEPLOY_HOOK") || {
+            echo "::error::Render deploy hook failed (curl exit $?)"; exit 1;
+          }
+          echo "Render responded HTTP $http_code: $(cat /tmp/render-resp.txt)"
+
+      - name: Skipped (secret not set)
+        if: ${{ env.RENDER_DEPLOY_HOOK == '' }}
+        run: echo "RENDER_DEPLOY_HOOK secret not set - skipping (add it in Settings > Secrets and variables > Actions to auto-deploy iamhujju-platform on merge)."
