@@ -22,7 +22,7 @@ export async function assistantAnswer(history: ChatMessage[]): Promise<{ answer:
   });
   if (provider && provider.models.length > 0) {
     try {
-      const adapter = adapterForProvider(provider.name);
+      const adapter = adapterForProvider(provider.kind || provider.name);
       const credential = decryptSecret(provider.encryptedKey!);
       const messages: ChatMessage[] = [{ role: 'system', content: ASSISTANT_SYSTEM_PROMPT }, ...history.slice(-10)];
       let answer = '';

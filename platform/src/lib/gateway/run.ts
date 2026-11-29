@@ -305,7 +305,7 @@ async function attemptChat(
   void promptTokensIn;
 
   const credential = model.Provider.encryptedKey ? decryptSecret(model.Provider.encryptedKey) : null;
-  const adapter = adapterForProvider(model.Provider.name);
+  const adapter = adapterForProvider(model.Provider.kind || model.Provider.name);
   const startedAt = Date.now();
   const usageRecordId = `ur_${Date.now()}_${Math.random().toString(36).slice(2, 8)}`;
 
