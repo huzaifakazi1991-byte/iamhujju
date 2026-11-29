@@ -626,7 +626,7 @@ export function ChatClient() {
         <div className="min-h-0 flex-1 overflow-y-auto px-4 py-6">
           <div className="mx-auto max-w-3xl">
             {messages.length === 0 && !streaming && (
-              <GlassCard className="mt-10 p-10 text-center">
+              <GlassCard className="mt-10 p-8 text-center sm:p-10">
                 <div className="mb-3 text-3xl" aria-hidden>{mode === 'chat' ? '🌱' : mode === 'image' ? '🖼' : '🎬'}</div>
                 <h2 className="font-display text-lg font-bold">{mode === 'chat' ? 'Start a conversation' : mode === 'image' ? 'Generate an image' : 'Generate a video preview'}</h2>
                 <p className="text-body-soft mx-auto mt-2 max-w-md text-sm">
@@ -636,6 +636,38 @@ export function ChatClient() {
                       ? 'Describe the image, pick an image model, and the render is metered to your token balance like every other model.'
                       : 'Describe the short clip and render a video preview with your available video models.'}
                 </p>
+                <div className="mt-6 flex flex-wrap justify-center gap-2">
+                  {(mode === 'chat'
+                    ? [
+                        { label: '💡 Explain a concept', prompt: 'Explain how transformer attention works in simple terms with a concrete analogy.' },
+                        { label: '🛠 Debug code', prompt: 'Review this snippet for bugs, edge cases, and performance improvements:\n\n' },
+                        { label: '✍️ Launch post', prompt: 'Write a crisp, high-converting product launch post for an AI creative studio.' },
+                      ]
+                    : mode === 'image'
+                      ? [
+                          { label: '🌆 Neon street portrait', prompt: 'Cinematic portrait on a rain-slicked neon city street at night, shallow depth of field, 85mm lens' },
+                          { label: '📦 Studio product shot', prompt: 'Minimalist luxury product photography on warm travertine stone, soft natural window shadows, editorial lighting' },
+                          { label: '🎨 Botanical illustration', prompt: 'Detailed watercolor botanical illustration on textured cream paper, warm emerald and gold accents' },
+                        ]
+                      : [
+                          { label: '🌅 Golden-hour drone', prompt: 'Smooth cinematic drone flyover above a misty emerald valley at golden hour, volumetric sunbeams' },
+                          { label: '🔥 Ember motion reel', prompt: 'Slow-motion glowing ember particles drifting upward against a dark atmospheric backdrop, dramatic rim light' },
+                          { label: '🌧 Cyber rain loop', prompt: 'Atmospheric night city street in light rain, neon reflections shimmering on wet asphalt, gentle camera push-in' },
+                        ]
+                  ).map((chip) => (
+                    <button
+                      key={chip.label}
+                      type="button"
+                      className="rounded-full border border-forest/12 bg-cream/60 px-3.5 py-1.5 text-xs font-medium text-body-soft transition-all hover:border-leaf/50 hover:bg-leaf/10 hover:text-leaf-deep dark:border-white/10 dark:bg-white/5 dark:hover:text-leaf-glow"
+                      onClick={() => {
+                        setInput(chip.prompt);
+                        composerRef.current?.focus();
+                      }}
+                    >
+                      {chip.label}
+                    </button>
+                  ))}
+                </div>
               </GlassCard>
             )}
             {messages.map((m, i) => (
@@ -729,13 +761,50 @@ export function ChatClient() {
           </div>
         </div>
 
-        <form onSubmit={mode === 'chat' ? send : sendImage} className="border-t border-black/5 p-4 dark:border-white/10">
+        <form
+          onSubmit={mode === 'chat' ? send : sendImage}
+          onDragOver={(e) => e.preventDefault()}
+          onDrop={(e) => {
+            e.preventDefault();
+            if (!streaming && e.dataTransfer.files?.length) void addFiles(e.dataTransfer.files);
+          }}
+          className="border-t border-black/5 p-4 dark:border-white/10"
+        >
           <div className="mx-auto max-w-3xl">
+            {mode !== 'chat' && (
+              <div className="mb-2 flex flex-wrap items-center gap-1.5">
+                <span className="text-[11px] font-medium text-ink-soft dark:text-white/45">Quick style:</span>
+                {['16:9 widescreen', '9:16 vertical reel', 'cinematic lighting', '4K ultra-detailed'].map((tag) => (
+                  <button
+                    key={tag}
+                    type="button"
+                    disabled={streaming}
+                    className="rounded-full border border-forest/10 bg-cream/50 px-2.5 py-0.5 text-[11px] text-body-soft transition-colors hover:border-leaf/45 hover:text-leaf-deep dark:border-white/10 dark:bg-white/5 dark:hover:text-leaf-glow"
+                    onClick={() => {
+                      setInput((prev) => {
+                        const trimmed = prev.trim();
+                        if (!trimmed) return tag;
+                        if (trimmed.toLowerCase().includes(tag.toLowerCase())) return prev;
+                        return `${trimmed}, ${tag}`;
+                      });
+                      composerRef.current?.focus();
+                    }}
+                  >
+                    + {tag}
+                  </button>
+                ))}
+              </div>
+            )}
             {attachments.length > 0 && (
               <div className="mb-2 flex flex-wrap gap-2">
                 {attachments.map((a) => (
-                  <span key={a.id} className="glass-soft inline-flex max-w-[240px] items-center gap-2 rounded-full px-3 py-1 text-xs">
-                    <span aria-hidden>{a.kind === 'image' ? '🖼' : '📄'}</span>
+                  <span key={a.id} className="glass-soft inline-flex max-w-[240px] items-center gap-2 rounded-full py-1 pl-2 pr-3 text-xs">
+                    {a.kind === 'image' ? (
+                      /* eslint-disable-next-line @next/next/no-img-element */
+                      <img src={a.dataUrl} alt="" className="h-5 w-5 rounded-full object-cover ring-1 ring-leaf/30" />
+                    ) : (
+                      <span aria-hidden>📄</span>
+                    )}
                     <span className="truncate" title={a.name}>{a.name}</span>
                     <button type="button" aria-label={`Remove ${a.name}`} className="ml-0.5 text-red-500 hover:text-red-400" onClick={() => setAttachments((prev) => prev.filter((x) => x.id !== a.id))}>✕</button>
                   </span>
@@ -763,20 +832,29 @@ export function ChatClient() {
               <div className="flex items-center gap-1 pb-1">
                 <input ref={fileInputRef} type="file" multiple hidden onChange={(e) => { if (e.target.files) void addFiles(e.target.files); e.target.value = ''; }} aria-label="Attach files" />
                 <input ref={folderInputRef} type="file" multiple hidden onChange={(e) => { if (e.target.files) void addFiles(e.target.files); e.target.value = ''; }} className="[&::-webkit-directory-button]:hidden" {...{ webkitdirectory: '', directory: '' }} aria-label="Attach a folder" />
-                <button type="button" className="btn-ghost px-2.5 py-2.5 text-base" title="Attach files (text, code, images)" aria-label="Attach files" onClick={() => fileInputRef.current?.click()} disabled={streaming}>📎</button>
+                <button type="button" className="btn-ghost px-2.5 py-2.5 text-base" title="Attach or paste files (text, code, images)" aria-label="Attach files" onClick={() => fileInputRef.current?.click()} disabled={streaming}>📎</button>
                 <button type="button" className="btn-ghost px-2.5 py-2.5 text-base" title="Attach a folder" aria-label="Attach a folder" onClick={() => folderInputRef.current?.click()} disabled={streaming}>📁</button>
                 <button type="button" className="btn-ghost px-2.5 py-2.5 text-base" title="Read a web page" aria-label="Read a web page" onClick={() => setLinkOpen((v) => !v)} disabled={streaming}>🌐</button>
               </div>
               <textarea
               ref={composerRef}
               className="composer-textarea input max-h-40 min-h-[46px] flex-1 resize-y"
-              placeholder={modelSlug ? (mode === 'chat' ? 'Ask anything… (Enter to send, Shift+Enter for a new line)' : 'Describe the image to render… (Enter to generate)') : 'Loading models…'}
+              placeholder={modelSlug ? (mode === 'chat' ? 'Ask anything, or paste/drop files… (Enter to send)' : mode === 'image' ? 'Describe the image to render… (Enter to generate)' : 'Describe the video scene to render… (Enter to generate)') : 'Loading models…'}
               value={input}
               rows={1}
               disabled={streaming || models.length === 0}
               onChange={(e) => setInput(e.target.value)}
+              onPaste={(e) => {
+                if (!streaming && e.clipboardData.files?.length) {
+                  e.preventDefault();
+                  void addFiles(e.clipboardData.files);
+                }
+              }}
               onKeyDown={(e) => {
-                if (e.key === 'Enter' && !e.shiftKey) { e.preventDefault(); send(); }
+                if (e.key === 'Enter' && !e.shiftKey) {
+                  e.preventDefault();
+                  e.currentTarget.form?.requestSubmit();
+                }
               }}
             />
             {streaming ? (
@@ -786,10 +864,15 @@ export function ChatClient() {
             )}
             </div>
           </div>
-          <p className="mx-auto mt-2 max-w-3xl text-xs text-ink-soft dark:text-white/45">
-            {mode === 'chat' ? 'Free tier limits apply server-side.' : 'Renders cost a flat token fee per output, charged to your balance.'}{' '}
-            {usage?.plan?.isFree && <Link href="/billing" className="font-medium text-leaf-deep hover:underline dark:text-leaf">Upgrade →</Link>}
-          </p>
+          <div className="mx-auto mt-2 flex max-w-3xl items-center justify-between gap-2 text-xs text-ink-soft dark:text-white/45">
+            <p>
+              {mode === 'chat' ? 'Free tier limits apply server-side.' : 'Renders cost a flat token fee per output, charged to your balance.'}{' '}
+              {usage?.plan?.isFree && <Link href="/billing" className="font-medium text-leaf-deep hover:underline dark:text-leaf">Upgrade →</Link>}
+            </p>
+            {input.length > 0 && (
+              <span className="shrink-0 tabular-nums opacity-75">~{Math.ceil(input.length / 4)} tok</span>
+            )}
+          </div>
         </form>
       </main>
 
