@@ -191,6 +191,7 @@ model TokenLedger {                     // every balance change, append-only
 model Provider {
   id             String    @id @default(cuid())
   name           String    @unique          // "mistral", "openai", "anthropic"
+  kind           String    @default("custom") // adapter routing key: mock, gemini, openai, selfhost, custom…
   baseUrl        String?
   encryptedKey   String?                  // AES-256-GCM encrypted API key; null = mock mode
   enabled        Boolean   @default(false)  // active only when key is set by admin

@@ -54,7 +54,7 @@ export async function executeImageRun(opts: {
   const check = await preflight({ userId: opts.userId, isAdmin: opts.isAdmin, modelSlug: opts.modelSlug, messages });
   const model = await prisma.model.findUnique({
     where: { slug: opts.modelSlug },
-    include: { Provider: { select: { name: true, encryptedKey: true, baseUrl: true, enabled: true } } },
+    include: { Provider: { select: { name: true, kind: true, encryptedKey: true, baseUrl: true, enabled: true } } },
   });
   if (!model) throw new GatewayError(404, 'Model not found.');
   if (model.capability !== 'image' && model.capability !== 'video') {
@@ -81,7 +81,7 @@ export async function executeImageRun(opts: {
   const assistantMsg = await prisma.message.create({ data: { conversationId, role: 'assistant', content: '' } });
 
   const credential = model.Provider.encryptedKey ? decryptSecret(model.Provider.encryptedKey) : null;
-  const adapter = adapterForProvider(model.Provider.name);
+  const adapter = adapterForProvider(model.Provider.kind || model.Provider.name);
   const usageRecordId = `ur_${Date.now()}_${Math.random().toString(36).slice(2, 8)}`;
   const startedAt = Date.now();
 

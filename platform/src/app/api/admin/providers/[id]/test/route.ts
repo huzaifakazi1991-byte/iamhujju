@@ -25,7 +25,7 @@ export async function POST(_req: Request, ctx: { params: Promise<{ id: string }>
 
     let lastDetail = '';
     const unusable: string[] = [];
-    const adapter = adapterForProvider(provider.name);
+    const adapter = adapterForProvider(provider.kind || provider.name);
 
     for (const slug of probes) {
       const started = Date.now();

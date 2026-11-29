@@ -14,6 +14,7 @@ export async function GET() {
       providers: providers.map((p) => ({
         id: p.id,
         name: p.name,
+        kind: p.kind,
         baseUrl: p.baseUrl,
         enabled: p.enabled,
         keyConfigured: Boolean(p.encryptedKey),
@@ -37,6 +38,7 @@ export async function POST(req: Request) {
     const provider = await prisma.provider.create({
       data: {
         name: body.name,
+        kind: body.kind,
         baseUrl: body.baseUrl || null,
         encryptedKey: body.apiKey ? encryptSecret(body.apiKey) : null,
         enabled: true,
