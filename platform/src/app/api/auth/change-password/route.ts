@@ -7,7 +7,9 @@ import { checkIpLimit } from '@/lib/rate-limit';
 import { z } from 'zod';
 
 const bodySchema = z.object({
-  currentPassword: z.string().min(1, 'Current password is required.'),
+  // Required only when the account already has a password; Google-only users
+  // may set their first password (they are already authenticated + verified).
+  currentPassword: z.string().optional(),
   newPassword: passwordSchema,
 });
 
@@ -25,8 +27,11 @@ export async function POST(req: Request) {
       where: { id: actor.id },
       select: { id: true, passwordHash: true },
     });
-    if (!user?.passwordHash || !(await verifyPassword(currentPassword, user.passwordHash))) {
-      return fail(401, 'Current password is incorrect.');
+    if (!user) return fail(401, 'Account not found.');
+    if (user.passwordHash) {
+      if (!currentPassword || !(await verifyPassword(currentPassword, user.passwordHash))) {
+        return fail(401, 'Current password is incorrect.');
+      }
     }
 
     await prisma.user.update({
