@@ -14,8 +14,8 @@ export async function POST(req: Request) {
 
     if (razorpayConfigured()) {
       const amountPaise = interval === 'yearly'
-        ? (plan.priceYearlyInrPaise ?? usdCentsToInrPaise(plan.priceYearly ?? plan.priceMonthly))
-        : (plan.priceMonthlyInrPaise ?? usdCentsToInrPaise(plan.priceMonthly));
+        ? (plan.priceYearlyInrPaise ?? (await usdCentsToInrPaise(plan.priceYearly ?? plan.priceMonthly)))
+        : (plan.priceMonthlyInrPaise ?? (await usdCentsToInrPaise(plan.priceMonthly)));
       const order = await createOrder({
         amountPaise,
         receipt: `iamhujju_${planSlug}_${interval}_${randomToken(6)}`,

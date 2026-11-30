@@ -10,7 +10,7 @@
 export const SUPPORT_EMAIL = 'huzaifakazi1991@gmail.com';
 
 /** Fallback INR→USD conversion used by billing when a plan lacks a USD price (matches RAZORPAY_USD_TO_INR default). */
-export const USD_PER_INR = 88;
+export const USD_PER_INR = 93.15;
 
 /** Yearly billing discount as a plain number (0.1 = 10% off). */
 export const YEARLY_DISCOUNT = 0.1;
@@ -71,14 +71,14 @@ export function formatTokens(n: number): string {
   return n.toLocaleString('en-US');
 }
 
-/** USD cents for monthly billing, derived from INR paise (never stored separately). */
-export function priceMonthlyUsdCents(f: PlanFact): number {
-  return Math.round(f.priceMonthlyInrPaise / USD_PER_INR);
+/** USD cents for monthly billing, derived from INR paise (never stored separately). Pass a live rate from lib/fx when available. */
+export function priceMonthlyUsdCents(f: PlanFact, usdPerInr: number = USD_PER_INR): number {
+  return Math.round(f.priceMonthlyInrPaise / usdPerInr);
 }
 
-/** USD cents for yearly billing, or null. */
-export function priceYearlyUsdCents(f: PlanFact): number | null {
-  return f.priceYearlyInrPaise === null ? null : Math.round(f.priceYearlyInrPaise / USD_PER_INR);
+/** USD cents for yearly billing, or null. Pass a live rate from lib/fx when available. */
+export function priceYearlyUsdCents(f: PlanFact, usdPerInr: number = USD_PER_INR): number | null {
+  return f.priceYearlyInrPaise === null ? null : Math.round(f.priceYearlyInrPaise / usdPerInr);
 }
 
 /** One-line human summary, e.g. "Pro ₹1,299/month (₹14,029/year, 10% off) — 200,000 tokens/day, 4M/month, 60 req/min, all enabled models". */

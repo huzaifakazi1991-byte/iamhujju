@@ -5,6 +5,7 @@ import { GlassCard } from '@/components/ui/glass';
 import { getSessionClaims } from '@/lib/session';
 import { resolvePlan } from '@/lib/gateway/run';
 import { PLAN_FACTS, YEARLY_DISCOUNT, formatInrRupees, formatTokens } from '@/lib/plans';
+import { getFxRate } from '@/lib/fx';
 
 export const dynamic = 'force-dynamic';
 
@@ -46,6 +47,7 @@ export default async function PricingPage() {
   const claims = await getSessionClaims();
   const authed = !!claims;
   const currentPlanSlug = claims ? ((await resolvePlan(claims.sub))?.slug ?? 'free') : null;
+  const fx = await getFxRate();
   const tierOf = (slug: string) => PLANS.findIndex((p) => p.slug === slug);
   return (
     <div className="min-h-screen">
@@ -56,6 +58,11 @@ export default async function PricingPage() {
             <h1 className="text-h1 text-center sm:text-display sm:!text-[clamp(2.5rem,5vw,3.5rem)]">Simple, honest pricing.</h1>
             <p className="text-body-soft mx-auto mt-4 max-w-xl text-center text-lg">
               Pay for tokens, not seats. Upgrade or cancel any time — plus pay-as-you-go top-ups (from ₹499) whenever you need a bigger balance.
+            </p>
+            <p className="text-body-soft mx-auto mt-3 max-w-xl text-center text-sm">
+              <span className="inline-block rounded-full border border-white/10 bg-white/5 px-3 py-1">
+                💱 Live rate: 1 USD = ₹{fx.rate.toFixed(2)} · {fx.source} · updated {new Date(fx.fetchedAt).toLocaleDateString('en-IN', { day: 'numeric', month: 'short' })}
+              </span>
             </p>
           </LandingMotion>
           <div className="mt-14 grid gap-6 lg:grid-cols-3 lg:pt-4">
