@@ -828,7 +828,7 @@ export function ChatClient() {
                 <button type="button" className="btn-ghost px-3 py-2 text-sm" onClick={() => setLinkOpen(false)}>Cancel</button>
               </div>
             )}
-            <div className="flex items-end gap-2">
+            <div className="relative flex items-end gap-2">
               <div className="flex items-center gap-1 pb-1">
                 <input ref={fileInputRef} type="file" multiple hidden onChange={(e) => { if (e.target.files) void addFiles(e.target.files); e.target.value = ''; }} aria-label="Attach files" />
                 <input ref={folderInputRef} type="file" multiple hidden onChange={(e) => { if (e.target.files) void addFiles(e.target.files); e.target.value = ''; }} className="[&::-webkit-directory-button]:hidden" {...{ webkitdirectory: '', directory: '' }} aria-label="Attach a folder" />
@@ -842,7 +842,9 @@ export function ChatClient() {
               placeholder={modelSlug ? (mode === 'chat' ? 'Ask anything, or paste/drop files… (Enter to send)' : mode === 'image' ? 'Describe the image to render… (Enter to generate)' : 'Describe the video scene to render… (Enter to generate)') : 'Loading models…'}
               value={input}
               rows={1}
-              disabled={streaming || models.length === 0}
+              // Typing stays available during renders (they can take minutes);
+              // submitting is still single-flight via the streaming guards.
+              disabled={models.length === 0}
               onChange={(e) => setInput(e.target.value)}
               onPaste={(e) => {
                 if (!streaming && e.clipboardData.files?.length) {
@@ -861,6 +863,11 @@ export function ChatClient() {
               <button type="button" className="btn-ghost px-5 py-2.5 text-sm" onClick={cancelRun}>Stop</button>
             ) : (
               <button className="btn-primary px-5 py-2.5 text-sm" disabled={(!input.trim() && (mode === 'chat' ? attachments.length === 0 : true)) || !modelSlug}>{mode === 'chat' ? 'Send' : 'Generate'}</button>
+            )}
+            {streaming && (
+              <p className="pointer-events-none absolute -bottom-6 right-0 text-[11px] text-ink-soft dark:text-white/45">
+                ⏳ Render in progress — keep typing; sending unlocks when it finishes (or press Stop).
+              </p>
             )}
             </div>
           </div>
