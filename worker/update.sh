@@ -14,7 +14,9 @@ if [ "${1:-}" != "--deploy" ]; then
   exec bash "$0" --deploy
 fi
 
-pip install -q -r requirements.txt
+# Debian ships its own cryptography package without a RECORD file; plain pip
+# install aborts trying to uninstall it, killing the whole update.
+pip install -q --ignore-installed cryptography -r requirements.txt
 
 if [ ! -d /workspace/ComfyUI ]; then
   echo "[update] /workspace/ComfyUI not found - is the volume mounted?" >&2
@@ -23,11 +25,11 @@ fi
 
 echo "[update] installing ComfyUI packages..."
 cd /workspace/ComfyUI
-pip install -q -r requirements.txt
+pip install -q --ignore-installed cryptography -r requirements.txt
 
 echo "[update] restarting services..."
 pkill -f "uvicorn app:app" 2>/dev/null || true
-pkill -f "ComfyUI/main.py" 2>/dev/null || true
+pkill -f "main.py --listen 0.0.0.0 --port 8188" 2>/dev/null || true
 pkill -f "autostop.py" 2>/dev/null || true
 
 nohup python main.py --listen 0.0.0.0 --port 8188 > /workspace/comfyui.log 2>&1 &
