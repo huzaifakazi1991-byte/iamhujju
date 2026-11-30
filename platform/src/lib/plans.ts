@@ -10,7 +10,7 @@
 export const SUPPORT_EMAIL = 'huzaifakazi1991@gmail.com';
 
 /** Fallback INR→USD conversion used by billing when a plan lacks a USD price (matches RAZORPAY_USD_TO_INR default). */
-export const USD_PER_INR = 88;
+export const USD_PER_INR = 96.12;
 
 /** Yearly billing discount as a plain number (0.1 = 10% off). */
 export const YEARLY_DISCOUNT = 0.1;
