@@ -7,8 +7,16 @@ import { nowUtcDayStart } from '@/lib/tokens';
 
 import { FLAT_COST, renderCostTokens, videoCapError } from '@/lib/gateway/render-pricing';
 
-const IMAGE_TIMEOUT_MS = 120_000;
-const VIDEO_TIMEOUT_MS = 1_200_000;
+// Serverless cold starts (container boot + model load from the network volume)
+// can exceed the default 2-minute image window; override in the environment
+// (e.g. IMAGE_TIMEOUT_MS=600000) when a provider needs a longer first render.
+const IMAGE_TIMEOUT_MS = parseTimeout('IMAGE_TIMEOUT_MS', 120_000);
+const VIDEO_TIMEOUT_MS = parseTimeout('VIDEO_TIMEOUT_MS', 1_200_000);
+
+function parseTimeout(name: string, fallback: number): number {
+  const raw = Number(process.env[name]);
+  return Number.isFinite(raw) && raw > 0 ? raw : fallback;
+}
 
 export const IMAGE_FLAT_COST = FLAT_COST;
 
