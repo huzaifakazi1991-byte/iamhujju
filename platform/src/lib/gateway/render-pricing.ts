@@ -2,6 +2,14 @@ import type { ImageKind } from '@/lib/gateway/types';
 
 export const FLAT_COST: Record<ImageKind, number> = { image: 1000, video: 8000 };
 
+/**
+ * Written into the assistant message the moment a render starts. Renders are
+ * decoupled from the browser connection: the user can browse the whole site
+ * while the GPU works, and when they reopen this chat the placeholder is
+ * replaced by the finished media. The client polls on this prefix.
+ */
+export const RENDER_PENDING_TEXT = '\u23f3 Rendering — you can browse other chats; your result will appear here when the GPU finishes.';
+
 /** Token price for a successful render: per-model override wins, else kind default. */
 export function renderCostTokens(flatCostTokens: number | null, kind: ImageKind): number {
   if (flatCostTokens !== null && flatCostTokens > 0) return flatCostTokens;

@@ -203,30 +203,51 @@ export function ChatClient() {
     return () => window.removeEventListener('keydown', onKey);
   }, [sidebarOpen, upgradeMsg]);
 
+  function mapServerMsg(m: { role: string; content: string }): Msg {
+    const media = /^\[\[(image|video):(.*?)\]\]/.exec(m.content);
+    if (media) {
+      const rest = m.content.slice(media[0].length).trim();
+      const isVideo = media[1] === 'video' || media[2].toLowerCase().includes('.mp4');
+      return {
+        role: m.role as Msg['role'],
+        content: rest,
+        ...(isVideo ? { videoUrl: media[2] } : { imageUrl: media[2] }),
+        note: rest || undefined,
+      };
+    }
+    return { role: m.role as Msg['role'], content: m.content };
+  }
+
   async function openConversation(id: string) {
     setSidebarOpen(false);
     if (streaming) cancelRun();
     try {
       const d = await api<{ conversation: { id: string; messages: { role: string; content: string }[] } }>(`/api/conversations/${id}`);
       setConversationId(id);
-      setMessages(d.conversation.messages.map((m) => {
-        const media = /^\[\[(image|video):(.*?)\]\]/.exec(m.content);
-        if (media) {
-          const rest = m.content.slice(media[0].length).trim();
-          const isVideo = media[1] === 'video' || media[2].toLowerCase().includes('.mp4');
-          return {
-            role: m.role as Msg['role'],
-            content: rest,
-            ...(isVideo ? { videoUrl: media[2] } : { imageUrl: media[2] }),
-            note: rest || undefined,
-          };
-        }
-        return { role: m.role as Msg['role'], content: m.content };
-      }));
+      setMessages(d.conversation.messages.map(mapServerMsg));
     } catch (err) {
       toast(err instanceof Error ? err.message : 'Could not load conversation', 'error');
     }
   }
+
+  // Renders outlive the browser connection: when the reopened chat's last
+  // message is still a pending-render placeholder, poll until the GPU result
+  // lands and swap it in live.
+  const pendingRender = conversationId !== null
+    && messages.length > 0
+    && messages[messages.length - 1].role === 'assistant'
+    && !messages[messages.length - 1].imageUrl
+    && !messages[messages.length - 1].videoUrl
+    && messages[messages.length - 1].content.startsWith('\u23f3 Rendering');
+  useEffect(() => {
+    if (!pendingRender || !conversationId) return;
+    const t = window.setTimeout(() => {
+      api<{ conversation: { id: string; messages: { role: string; content: string }[] } }>(`/api/conversations/${conversationId}`)
+        .then((d) => setMessages(d.conversation.messages.map(mapServerMsg)))
+        .catch(() => undefined);
+    }, 8000);
+    return () => window.clearTimeout(t);
+  }, [pendingRender, conversationId, messages]);
 
   async function removeConversation(id: string) {
     await api(`/api/conversations/${id}`, { method: 'DELETE' }).catch(() => undefined);
