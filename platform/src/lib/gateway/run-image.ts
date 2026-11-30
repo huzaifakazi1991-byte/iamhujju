@@ -145,6 +145,16 @@ export async function executeImageRun(opts: {
         } catch (err) {
           console.error('[image] persistence skipped', err);
         }
+      } else if (status !== 'completed') {
+        try {
+          const text = status === 'aborted'
+            ? 'Render cancelled — the request timed out or the page was closed before the GPU finished. You were not charged for the render.'
+            : `Render failed: ${errorMessage ?? 'unknown error'}`;
+          await prisma.message.update({ where: { id: assistantMsg.id }, data: { content: text } });
+          await prisma.conversation.update({ where: { id: conversationId }, data: { updatedAt: new Date() } });
+        } catch (err) {
+          console.error('[image] error persistence skipped', err);
+        }
       }
 
       try {
