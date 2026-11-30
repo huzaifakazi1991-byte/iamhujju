@@ -11,6 +11,7 @@ import {
   formatTokens,
   planSummary,
 } from './plans';
+import { FLAT_COST } from './gateway/render-pricing';
 
 export const ASSISTANT_NAME = 'huzaifa.ai';
 
@@ -54,6 +55,10 @@ export const FAQ: Faq[] = [
   {
     keywords: ['plan', 'price', 'pricing', 'cost', '₹', 'inr', 'rupee', 'pro', 'business', 'free', 'upgrade', 'yearly', 'monthly', 'discount'],
     answer: `**Plans on IamHujju** (paid in INR via Razorpay):\n${faqPlanLines}\n\nUpgrade anytime at **/billing** — your plan and token grant activate the moment payment succeeds.`,
+  },
+  {
+    keywords: ['video', 'image', 'render', 'wan', 'flux', 'generation', 'generate', 'picture', 'clip'],
+    answer: `Yes — image and AI-video generation are built in! Images cost **${FLAT_COST.image.toLocaleString('en-IN')} tokens** and 5-second videos **${FLAT_COST.video.toLocaleString('en-IN')} tokens**, flat per render. The **Free plan's daily ${formatTokens(PLAN_FACTS[0].dailyTokens)} tokens** cover **1 free AI video every day** plus free image renders (safety cap: ${PLAN_FACTS[0].dailyVideoRenders} videos/day, ${PLAN_FACTS[0].monthlyVideoRenders}/month). Just describe what you want in the playground — no credit card needed to try.`,
   },
   {
     keywords: ['token', 'balance', 'credit', 'deduct', 'metering', 'grant', 'exhausted', 'limit'],

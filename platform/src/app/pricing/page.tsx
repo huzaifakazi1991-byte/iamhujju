@@ -13,8 +13,8 @@ export const dynamic = 'force-dynamic';
 // only marketing copy is authored here.
 const PLAN_COPY: Record<string, { tagline: string; items: string[] }> = {
   free: {
-    tagline: 'Everything you need to try it.',
-    items: ['Free-tier enabled models', 'Playground + conversation history', 'Community support'],
+    tagline: 'A free AI video, every single day.',
+    items: ['1 free AI video every day (5s, Wan 2.2)', 'Free image renders (FLUX) from your daily tokens', 'Playground + conversation history', 'Community support'],
   },
   pro: {
     tagline: 'For daily builders.',

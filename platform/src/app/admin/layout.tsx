@@ -5,6 +5,7 @@ const TABS = [
   { href: '/admin', label: 'Overview' },
   { href: '/admin/providers', label: 'Providers' },
   { href: '/admin/models', label: 'Models' },
+  { href: '/admin/costs', label: 'GPU cost' },
   { href: '/admin/plans', label: 'Plans' },
   { href: '/admin/users', label: 'Users' },
   { href: '/admin/messages', label: 'Messages' },
