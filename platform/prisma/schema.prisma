@@ -43,6 +43,8 @@ model User {
   sessions      Session[]
   tokens        TokenLedger[]
   balance       TokenBalance?
+  workspaces    Workspace[]
+  memories      UserMemory[]
   subscriptions Subscription[]
   payments      Payment[]
   apiKeys       ApiKey[]
@@ -222,16 +224,43 @@ model Model {
 
 // ── Playground ─────────────────────────────────
 model Conversation {
+  id          String   @id @default(cuid())
+  userId      String
+  title       String?
+  modelId     String?
+  workspaceId String?
+  createdAt   DateTime @default(now())
+  updatedAt   DateTime @updatedAt
+  User        User     @relation(fields: [userId], references: [id], onDelete: Cascade)
+  Model       Model?   @relation(fields: [modelId], references: [id])
+  Workspace   Workspace? @relation(fields: [workspaceId], references: [id], onDelete: SetNull)
+  messages    Message[]
+  @@index([userId, updatedAt])
+  @@index([workspaceId])
+}
+
+// —— Ecosystem context ————————————————————————————
+model Workspace {                       // a persistent shared-context container; its instructions
+  id            String   @id @default(cuid()) // are injected into every chat attached to it
+  userId        String
+  name          String
+  instructions  String?  @db.Text
+  createdAt     DateTime @default(now())
+  updatedAt     DateTime @updatedAt
+  User          User     @relation(fields: [userId], references: [id], onDelete: Cascade)
+  conversations Conversation[]
+  @@index([userId])
+}
+
+model UserMemory {                      // durable facts the user wants remembered across ALL chats
   id        String   @id @default(cuid())
   userId    String
-  title     String?
-  modelId   String?
+  content   String   @db.Text // one fact, user-visible and editable
+  pinned    Boolean  @default(false) // pinned memories are always injected
   createdAt DateTime @default(now())
   updatedAt DateTime @updatedAt
   User      User     @relation(fields: [userId], references: [id], onDelete: Cascade)
-  Model     Model?   @relation(fields: [modelId], references: [id])
-  messages  Message[]
-  @@index([userId, updatedAt])
+  @@index([userId])
 }
 
 model Message {

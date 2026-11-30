@@ -55,6 +55,7 @@ export async function executeImageRun(opts: {
   prompt: string;
   kind: ImageKind;
   conversationId?: string | null;
+  workspaceId?: string | null;
   signal: AbortSignal;
 }): Promise<ReadableStream<Uint8Array>> {
   const messages = [{ role: 'user' as const, content: opts.prompt }];
@@ -75,12 +76,18 @@ export async function executeImageRun(opts: {
   const sse = (obj: unknown) => encoder.encode(`data: ${JSON.stringify(obj)}\n\n`);
 
   let conversationId = opts.conversationId ?? null;
+  let workspaceId = opts.workspaceId ?? null;
   if (conversationId) {
     const existing = await prisma.conversation.findFirst({ where: { id: conversationId, userId: opts.userId } });
     if (!existing) conversationId = null;
+    else workspaceId = existing.workspaceId;
   }
   if (!conversationId) {
-    const conv = await prisma.conversation.create({ data: { userId: opts.userId, modelId: model.id, title: opts.prompt.slice(0, 80) } });
+    if (workspaceId) {
+      const ws = await prisma.workspace.findFirst({ where: { id: workspaceId, userId: opts.userId }, select: { id: true } });
+      if (!ws) workspaceId = null;
+    }
+    const conv = await prisma.conversation.create({ data: { userId: opts.userId, modelId: model.id, title: opts.prompt.slice(0, 80), workspaceId } });
     conversationId = conv.id;
   }
 

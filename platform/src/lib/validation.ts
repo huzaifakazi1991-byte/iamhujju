@@ -47,6 +47,7 @@ export const chatSchema = z.object({
     content: contentSchema,
   })).min(1).max(80),
   conversationId: z.string().trim().max(64).optional().nullable(),
+  workspaceId: z.string().trim().max(64).optional().nullable(),
   maxTokens: z.number().int().min(1).max(8192).optional(),
   temperature: z.number().min(0).max(2).optional(),
 });
@@ -112,6 +113,7 @@ export const imageSchema = z.object({
   model: z.string().trim().min(1).max(120),
   prompt: z.string().trim().min(1).max(2000),
   conversationId: z.string().trim().max(64).optional().nullable(),
+  workspaceId: z.string().trim().max(64).optional().nullable(),
 });
 
 export const checkoutSchema = z.object({

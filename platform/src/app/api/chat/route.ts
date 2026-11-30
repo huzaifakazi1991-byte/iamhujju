@@ -15,6 +15,7 @@ export async function POST(req: Request) {
       modelSlug: body.model,
       messages: body.messages,
       conversationId: body.conversationId ?? null,
+      workspaceId: body.workspaceId ?? null,
       persist: true,
       maxTokens: body.maxTokens,
       temperature: body.temperature,

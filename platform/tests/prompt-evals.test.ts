@@ -28,6 +28,7 @@ const SECRETISH = new RegExp(
 const KNOWN_SEGMENTS = new Set([
   'pricing', 'signup', 'login', 'playground', 'dashboard',
   'billing', 'keys', 'settings', 'admin', 'privacy', 'terms',
+  'workspaces', 'profile',
 ]);
 const KNOWN_FULL_PATHS = new Set(['/api/v1/chat/completions']);
 

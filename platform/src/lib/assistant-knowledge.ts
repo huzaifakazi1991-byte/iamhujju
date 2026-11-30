@@ -56,6 +56,10 @@ export const FAQ: Faq[] = [
     answer: `**Plans on IamHujju** (paid in INR via Razorpay):\n${faqPlanLines}\n\nUpgrade anytime at **/billing** — your plan and token grant activate the moment payment succeeds.`,
   },
   {
+    keywords: ['workspace', 'memory', 'remember', 'context', 'project'],
+    answer: `The AI remembers. **/workspaces** is your persistent-context hub:\n- **Workspaces** — save project instructions (stack, style, goals) and attach chats to them; every chat in the workspace carries that context automatically.\n- **Memories** — up to 50 personal facts (with pinning) injected into **all** your chats, on every plan.\n\nNo extra charge beyond normal token metering. Manage everything at **/workspaces**.`,
+  },
+  {
     keywords: ['token', 'balance', 'credit', 'deduct', 'metering', 'grant', 'exhausted', 'limit'],
     answer: `Tokens are the currency here — every message consumes them (prompt + completion). You get a free daily grant that refills at UTC midnight. Your live balance is shown in the playground header and on **/dashboard**. Run out? Upgrade at **/billing** for a much larger grant.`,
   },
