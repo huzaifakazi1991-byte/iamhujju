@@ -145,9 +145,9 @@ export default function LandingPage() {
             <GlassCard className="relative overflow-hidden p-10 text-center sm:p-14">
               <div className="hero-glow pointer-events-none absolute inset-0" />
               <div className="relative">
-                <h2 className="text-h1">Free to start. Honest about limits.</h2>
+                <h2 className="text-h1">Free to start. A free AI video, every day.</h2>
                 <p className="text-body-soft mx-auto mt-4 max-w-xl text-lg">
-                  The Free tier includes daily tokens and core models. Paid tiers unlock every enabled model with much larger quotas.
+                  The Free tier includes daily tokens — enough for 1 AI video every day plus free image renders. Paid tiers unlock every enabled model with much larger quotas.
                 </p>
                 <Link href="/pricing" className="btn-primary mt-9 inline-block px-8 py-3">See pricing</Link>
               </div>
