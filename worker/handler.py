@@ -11,6 +11,7 @@ Endpoint output: {"output_url": "...", "job_id": "..."} or {"error": "..."}
 """
 
 import asyncio
+import concurrent.futures
 import os
 import socket
 import subprocess
@@ -62,6 +63,20 @@ def ensure_comfyui() -> None:
     raise RuntimeError(f"ComfyUI did not listen on port {COMFYUI_PORT} within {COMFYUI_BOOT_TIMEOUT}s")
 
 
+_job_pool = concurrent.futures.ThreadPoolExecutor(max_workers=1)
+
+
+def run_async(coro):
+    # RunPod's runtime calls the handler inside an already-running event loop,
+    # where asyncio.run() raises. Execute the coroutine on a thread with its
+    # own loop instead - correct whether or not a loop is running.
+    try:
+        asyncio.get_running_loop()
+    except RuntimeError:
+        return asyncio.run(coro)
+    return _job_pool.submit(asyncio.run, coro).result()
+
+
 def handler(event: dict) -> dict:
     payload = (event.get("input") or {}) if isinstance(event, dict) else {}
     model = str(payload.get("model", "")).strip() or "flux-schnell"
@@ -76,9 +91,9 @@ def handler(event: dict) -> dict:
     try:
         if ENGINE == "comfyui":
             ensure_comfyui()
-            url = asyncio.run(comfyui_render(job))
+            url = run_async(comfyui_render(job))
         else:
-            url = asyncio.run(mock_render(job))
+            url = run_async(mock_render(job))
         return {"output_url": url, "job_id": job.id}
     except Exception as exc:
         return {"error": f"{type(exc).__name__}: {exc}"[:400]}
