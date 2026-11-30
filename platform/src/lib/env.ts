@@ -9,7 +9,8 @@ export const env = {
   razorpayKeyId: process.env.RAZORPAY_KEY_ID ?? '',
   razorpayKeySecret: process.env.RAZORPAY_KEY_SECRET ?? '',
   razorpayWebhookSecret: process.env.RAZORPAY_WEBHOOK_SECRET ?? '',
-  razorpayUsdToInr: Number(process.env.RAZORPAY_USD_TO_INR ?? '96.12'),
+  // Manual FX override for checkout conversion; when unset, lib/fx uses the live rate.
+  razorpayUsdToInr: Number(process.env.RAZORPAY_USD_TO_INR ?? '0'),
   googleClientId: process.env.GOOGLE_CLIENT_ID ?? '',
   googleClientSecret: process.env.GOOGLE_CLIENT_SECRET ?? '',
   smtpUrl: process.env.SMTP_URL ?? '',

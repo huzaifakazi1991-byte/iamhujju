@@ -1,5 +1,6 @@
 import crypto from 'node:crypto';
 import { env } from '@/lib/env';
+import { billingUsdPerInr } from '@/lib/fx';
 
 const API = 'https://api.razorpay.com/v1';
 
@@ -11,8 +12,9 @@ function authHeader(): string {
   return `Basic ${Buffer.from(`${env.razorpayKeyId}:${env.razorpayKeySecret}`).toString('base64')}`;
 }
 
-export function usdCentsToInrPaise(usdCents: number): number {
-  const rate = Number.isFinite(env.razorpayUsdToInr) && env.razorpayUsdToInr > 0 ? env.razorpayUsdToInr : 88;
+/** USD cents -> INR paise at the live billing rate (mid-market + conversion spread). */
+export async function usdCentsToInrPaise(usdCents: number): Promise<number> {
+  const rate = await billingUsdPerInr();
   return Math.round((usdCents / 100) * rate * 100);
 }
 
