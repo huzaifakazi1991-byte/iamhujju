@@ -5,7 +5,9 @@ import { Nav } from '@/components/nav';
 import { useToast } from '@/components/toast';
 import { api } from '@/lib/client';
 
-type Me = { user: { id: string; email: string; name: string | null; role: string; emailVerified: string | boolean | null } | null };
+type Me = { user: { id: string; email: string; name: string | null; role: string; emailVerified: string | boolean | null; hasPassword?: boolean } | null };
+
+type SessionRow = { id: string; createdAt: string; expiresAt: string; current: boolean };
 
 type WhatsAppState = {
   configured: boolean;
@@ -17,7 +19,7 @@ type WhatsAppState = {
   pending: { phone: string; expiresAt: string } | null;
 };
 
-type AccountState = { whatsapp?: WhatsAppState; user?: { name: string | null } };
+type AccountState = { whatsapp?: WhatsAppState; profile?: { name: string | null; memberSince: string } };
 
 type WaPending = { code: string; link: string; expiresAt: string; businessNumber: string };
 
@@ -25,8 +27,16 @@ export default function SettingsPage() {
   const { toast } = useToast();
   const [name, setName] = useState('');
   const [email, setEmail] = useState('');
+  const [role, setRole] = useState<string | null>(null);
+  const [hasPassword, setHasPassword] = useState(true);
+  const [memberSince, setMemberSince] = useState<string | null>(null);
   const [loaded, setLoaded] = useState(false);
-  const [busy, setBusy] = useState(false);
+  const [pwCurrent, setPwCurrent] = useState('');
+  const [pwNew, setPwNew] = useState('');
+  const [pwConfirm, setPwConfirm] = useState('');
+  const [pwBusy, setPwBusy] = useState(false);
+  const [sessions, setSessions] = useState<SessionRow[] | null>(null);
+  const [sessionsBusy, setSessionsBusy] = useState(false);
   const [wa, setWa] = useState<WhatsAppState | null>(null);
   const [waPhone, setWaPhone] = useState('');
   const [waBusy, setWaBusy] = useState(false);
@@ -35,7 +45,8 @@ export default function SettingsPage() {
   const loadAccount = () =>
     api<AccountState>('/api/account')
       .then((d) => {
-        if (d.user?.name) setName(d.user.name);
+        if (d.profile?.name) setName(d.profile.name);
+        if (d.profile?.memberSince) setMemberSince(d.profile.memberSince);
         if (d.whatsapp) setWa(d.whatsapp);
       })
       .catch(() => undefined);
@@ -43,12 +54,24 @@ export default function SettingsPage() {
   useEffect(() => {
     api<Me>('/api/auth/me')
       .then((d) => {
-        if (d.user) { setName(d.user.name ?? ''); setEmail(d.user.email); }
+        if (d.user) {
+          setName(d.user.name ?? '');
+          setEmail(d.user.email);
+          setRole(d.user.role);
+          setHasPassword(d.user.hasPassword !== false);
+        }
       })
       .catch(() => undefined)
       .finally(() => setLoaded(true));
     void loadAccount();
   }, []);
+
+  const loadSessions = () =>
+    api<{ sessions: SessionRow[] }>('/api/account/sessions')
+      .then((d) => setSessions(d.sessions))
+      .catch(() => setSessions(null));
+
+  useEffect(() => { void loadSessions(); }, []);
 
   // While a verification is pending, poll until the webhook confirms it.
   useEffect(() => {
@@ -61,19 +84,29 @@ export default function SettingsPage() {
     if (wa?.verified && waPending) { setWaPending(null); toast('WhatsApp connected ✅', 'success'); }
   }, [wa?.verified]); // eslint-disable-line react-hooks/exhaustive-deps
 
-  async function save(e: React.FormEvent) {
+  async function changePassword(e: React.FormEvent) {
     e.preventDefault();
-    setBusy(true);
+    if (pwNew !== pwConfirm) { toast('New passwords do not match.', 'error'); return; }
+    setPwBusy(true);
     try {
-      const res = await fetch('/api/account', { method: 'PATCH', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ name }) });
-      const data = (await res.json()) as { error?: string };
-      if (!res.ok) throw new Error(data.error ?? 'Update failed');
-      toast('Profile updated.', 'success');
+      await api('/api/auth/change-password', { method: 'POST', body: JSON.stringify({ currentPassword: pwCurrent, newPassword: pwNew }) });
+      toast('Password changed. Please sign in again.', 'success');
+      setTimeout(() => { window.location.href = '/login'; }, 1200);
     } catch (err) {
-      toast(err instanceof Error ? err.message : 'Update failed', 'error');
-    } finally {
-      setBusy(false);
-    }
+      toast(err instanceof Error ? err.message : 'Could not change password', 'error');
+    } finally { setPwBusy(false); }
+  }
+
+  async function signOutOthers() {
+    if (!confirm('Sign out all other devices? This device stays signed in.')) return;
+    setSessionsBusy(true);
+    try {
+      const d = await api<{ revoked: number }>('/api/account/sessions', { method: 'DELETE' });
+      toast(d.revoked > 0 ? `Signed out ${d.revoked} other session${d.revoked === 1 ? '' : 's'}.` : 'No other active sessions.', 'success');
+      await loadSessions();
+    } catch (err) {
+      toast(err instanceof Error ? err.message : 'Failed', 'error');
+    } finally { setSessionsBusy(false); }
   }
 
   async function patchAccount(payload: Record<string, unknown>) {
@@ -182,20 +215,85 @@ export default function SettingsPage() {
         </div>
 
         {!loaded && <div className="skeleton h-64" />}
+        {loaded && role === 'ADMIN' && (
+          <div className="glass card mb-6 flex flex-wrap items-center justify-between gap-3 p-5 text-sm">
+            <span>🛡️ You are signed in as an <strong>admin</strong> — platform controls (providers, models, plans, GPU cost) live in the admin area.</span>
+            <a className="btn-ghost px-4 py-1.5 text-xs" href="/admin">Open admin →</a>
+          </div>
+        )}
         {loaded && (
-          <form onSubmit={save} className="card flex flex-col gap-4 p-8">
-            <label className="block text-sm font-medium">
-              Name
-              <input className="input mt-1.5" value={name} onChange={(e) => setName(e.target.value)} placeholder="Your name" maxLength={120} />
-            </label>
-            <label className="block text-sm font-medium">
-              Email
-              <input className="input mt-1.5" value={email} disabled />
-            </label>
-            <div>
-              <button className="btn-primary px-6 py-2.5 text-sm" disabled={busy}>{busy ? 'Saving…' : 'Save changes'}</button>
+          <div className="glass card mb-6 p-8">
+            <h2 className="text-lg font-bold">👤 Account</h2>
+            <div className="mt-4 grid gap-4 text-sm sm:grid-cols-2">
+              <div><p className="text-xs text-ink-soft dark:text-white/55">Email</p><p className="mt-0.5 font-medium break-all">{email}</p></div>
+              <div><p className="text-xs text-ink-soft dark:text-white/55">Display name</p><p className="mt-0.5 font-medium">{name || <span className="text-ink-soft dark:text-white/50">not set</span>}</p></div>
+              <div><p className="text-xs text-ink-soft dark:text-white/55">Member since</p><p className="mt-0.5 font-medium">{memberSince ? new Date(memberSince).toLocaleDateString('en-IN', { day: 'numeric', month: 'short', year: 'numeric' }) : '—'}</p></div>
+              <div><p className="text-xs text-ink-soft dark:text-white/55">Login method</p><p className="mt-0.5 font-medium">{hasPassword ? 'Email & password' : 'Google sign-in'}</p></div>
+            </div>
+            <div className="mt-5 flex flex-wrap gap-2">
+              <a className="btn-ghost px-4 py-2 text-xs" href="/profile">Edit profile, photo & bio →</a>
+              <a className="btn-ghost px-4 py-2 text-xs" href="/billing">Plans & billing →</a>
+            </div>
+          </div>
+        )}
+
+        {loaded && (
+          <form onSubmit={changePassword} className="glass card mb-6 p-8">
+            <h2 className="text-lg font-bold">🔒 Change password</h2>
+            <p className="mt-0.5 text-xs text-ink-soft dark:text-white/55">
+              {hasPassword
+                ? 'Use at least 8 characters. You will be signed out on all devices after changing.'
+                : 'Your account uses Google sign-in — set a password to also sign in with email.'}
+            </p>
+            {hasPassword && (
+              <label className="mt-4 block text-sm font-medium">
+                Current password
+                <input className="input mt-1.5" type="password" value={pwCurrent} onChange={(e) => setPwCurrent(e.target.value)} autoComplete="current-password" required />
+              </label>
+            )}
+            <div className="mt-4 grid gap-4 sm:grid-cols-2">
+              <label className="block text-sm font-medium">
+                {hasPassword ? 'New password' : 'Password'}
+                <input className="input mt-1.5" type="password" value={pwNew} onChange={(e) => setPwNew(e.target.value)} autoComplete="new-password" minLength={8} required />
+              </label>
+              <label className="block text-sm font-medium">
+                Confirm new password
+                <input className="input mt-1.5" type="password" value={pwConfirm} onChange={(e) => setPwConfirm(e.target.value)} autoComplete="new-password" minLength={8} required />
+              </label>
+            </div>
+            <div className="mt-5">
+              <button className="btn-primary px-6 py-2.5 text-sm" disabled={pwBusy || (hasPassword && !pwCurrent)}>{pwBusy ? 'Changing…' : 'Change password'}</button>
             </div>
           </form>
+        )}
+
+        {loaded && (
+          <div className="glass card mb-6 p-8">
+            <div className="flex flex-wrap items-center justify-between gap-3">
+              <div>
+                <h2 className="text-lg font-bold">💻 Active sessions</h2>
+                <p className="mt-0.5 text-xs text-ink-soft dark:text-white/55">Devices signed in to your account. Sessions expire automatically after 30 days.</p>
+              </div>
+              <button className="btn-ghost px-4 py-2 text-xs text-red-600 dark:text-red-400" disabled={sessionsBusy || !sessions || sessions.filter((s) => !s.current).length === 0} onClick={signOutOthers}>
+                Sign out other devices
+              </button>
+            </div>
+            {!sessions && <div className="skeleton mt-4 h-16" />}
+            {sessions && sessions.length === 0 && <p className="mt-4 text-sm text-ink-soft dark:text-white/55">No active sessions — sign in again.</p>}
+            {sessions && sessions.length > 0 && (
+              <ul className="mt-4 divide-y divide-black/5 dark:divide-white/10">
+                {sessions.map((s) => (
+                  <li key={s.id} className="flex flex-wrap items-center justify-between gap-2 py-2.5 text-sm">
+                    <span>
+                      {s.current ? <strong>This device</strong> : <span className="text-ink-soft dark:text-white/65">Other device</span>}
+                      <span className="ml-2 text-xs text-ink-soft dark:text-white/45">signed in {new Date(s.createdAt).toLocaleDateString('en-IN', { day: 'numeric', month: 'short' })} · expires {new Date(s.expiresAt).toLocaleDateString('en-IN', { day: 'numeric', month: 'short', year: 'numeric' })}</span>
+                    </span>
+                    {s.current && <span className="rounded-full bg-leaf/15 px-2 py-0.5 text-[11px] font-medium text-leaf-deep dark:text-leaf">active</span>}
+                  </li>
+                ))}
+              </ul>
+            )}
+          </div>
         )}
       </main>
     </div>
