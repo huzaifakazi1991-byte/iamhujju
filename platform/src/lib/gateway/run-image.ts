@@ -161,7 +161,10 @@ export async function executeImageRun(opts: {
         await settle({
           userId: opts.userId,
           check,
-          outcome: { status, promptTokens: check.promptTokens, completionTokens, outputChars: url?.length ?? 0 },
+          // Failed/aborted renders are fully refunded: nothing is billed
+          // (the flat render fee was never charged, and even the tiny prompt
+          // estimate is returned). "You were not charged" is exact.
+          outcome: { status, promptTokens: status === 'completed' ? check.promptTokens : 0, completionTokens, outputChars: url?.length ?? 0 },
           usageRecordId,
           modelId: model.id,
           messageId: assistantMsg.id,

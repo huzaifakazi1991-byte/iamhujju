@@ -92,7 +92,10 @@ async function main() {
   for (const m of MOCK_MODELS) {
     await prisma.model.upsert({
       where: { slug: m.slug },
-      update: { adminEnabled: true, providerId: provider.id, capability: m.capability },
+      // adminEnabled is set on CREATE only: once the owner disables a mock
+      // model in production (no mock generation for paying users), deploys
+      // must never silently re-enable it.
+      update: { providerId: provider.id, capability: m.capability },
       create: { ...m, providerId: provider.id, adminEnabled: true },
     });
   }
