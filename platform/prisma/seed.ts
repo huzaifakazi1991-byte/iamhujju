@@ -100,6 +100,21 @@ async function main() {
     });
   }
 
+  // Demo render models must never reach paying users: the moment a real
+  // render provider is live, mock-image/mock-video are force-disabled on
+  // every deploy. Mock chat models stay (free tier needs a fallback).
+  const realRenderProvider = await prisma.provider.findFirst({
+    where: { enabled: true, kind: { in: ['runpod-serverless', 'serverless', 'selfhost', 'self-hosted', 'gpu-worker'] } },
+    select: { name: true },
+  });
+  if (realRenderProvider) {
+    const disabled = await prisma.model.updateMany({
+      where: { slug: { in: ['mock-image', 'mock-video'] } },
+      data: { adminEnabled: false },
+    });
+    console.log(`real render provider "${realRenderProvider.name}" active — force-disabled ${disabled.count} mock render model(s)`);
+  }
+
   // Classify any models that predate the capability column (idempotent).
   for (const m of await prisma.model.findMany({ select: { id: true, slug: true, capability: true } })) {
     if (m.capability === 'chat' && /^(imagen|dall-e|flux)/.test(m.slug)) {
