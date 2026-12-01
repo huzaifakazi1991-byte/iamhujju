@@ -11,6 +11,7 @@ import {
   formatTokens,
   planSummary,
 } from './plans';
+import { FLAT_COST } from './gateway/render-pricing';
 
 export const ASSISTANT_NAME = 'huzaifa.ai';
 
@@ -58,6 +59,10 @@ export const FAQ: Faq[] = [
   {
     keywords: ['workspace', 'memory', 'remember', 'context', 'project'],
     answer: `The AI remembers. **/workspaces** is your persistent-context hub:\n- **Workspaces** — save project instructions (stack, style, goals) and attach chats to them; every chat in the workspace carries that context automatically.\n- **Memories** — up to 50 personal facts (with pinning) injected into **all** your chats, on every plan.\n\nNo extra charge beyond normal token metering. Manage everything at **/workspaces**.`,
+  },
+  {
+    keywords: ['video', 'image', 'render', 'wan', 'flux', 'generation', 'generate', 'picture', 'clip'],
+    answer: `Yes — image and AI-video generation are built in! Images cost **${FLAT_COST.image.toLocaleString('en-IN')} tokens** and 5-second videos **${FLAT_COST.video.toLocaleString('en-IN')} tokens**, flat per render. The **Free plan's daily ${formatTokens(PLAN_FACTS[0].dailyTokens)} tokens** cover **1 free AI video every day** plus free image renders (safety cap: ${PLAN_FACTS[0].dailyVideoRenders} videos/day, ${PLAN_FACTS[0].monthlyVideoRenders}/month). Just describe what you want in the playground — no credit card needed to try.`,
   },
   {
     keywords: ['token', 'balance', 'credit', 'deduct', 'metering', 'grant', 'exhausted', 'limit'],
