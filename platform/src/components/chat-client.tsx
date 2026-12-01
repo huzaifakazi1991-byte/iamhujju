@@ -4,6 +4,8 @@ import { Suspense, useCallback, useEffect, useMemo, useRef, useState } from 'rea
 import Link from 'next/link';
 import { useSearchParams } from 'next/navigation';
 import { api, streamChat, streamImage, ApiError } from '@/lib/client';
+import { parseRenderTags, type RenderAction } from '@/lib/render-intent';
+import { FLAT_COST } from '@/lib/gateway/render-pricing';
 import { GlassCard } from '@/components/ui/glass';
 import { useToast } from '@/components/toast';
 import { Markdown } from '@/components/markdown';
@@ -522,6 +524,53 @@ export function ChatClient() {
     }
   }
 
+  /** One-click render chip: routes into the EXISTING /api/image pipeline. */
+  async function runRenderAction(action: RenderAction) {
+    if (streaming) return;
+    const capModel = models.find((m) => (m.capability ?? 'chat') === action.kind);
+    if (!capModel) {
+      openUpgrade(`No ${action.kind} models are available for your plan yet — upgrade or buy tokens to unlock ${action.kind} generation.`);
+      return;
+    }
+    const history = [...messagesRef.current];
+    setMessages([...history, { role: 'assistant', content: `⏳ Rendering ${action.kind}… you can browse other chats while the GPU works.` }]);
+    setStreaming(true);
+    const controller = new AbortController();
+    abortRef.current = controller;
+    try {
+      await streamImage(
+        { model: capModel.slug, prompt: action.prompt, conversationId, workspaceId },
+        (ev) => {
+          const type = ev.type as string;
+          if (type === 'meta' && typeof ev.conversationId === 'string') setConversationId(ev.conversationId);
+          else if (type === 'image' && typeof ev.url === 'string') {
+            const isVideo = ev.kind === 'video';
+            setMessages([...history, { role: 'assistant', content: String(ev.note ?? ''), ...(isVideo ? { videoUrl: ev.url } : { imageUrl: ev.url }), note: ev.note ? String(ev.note) : undefined }]);
+          } else if (type === 'done') {
+            handleDone(ev);
+            if (ev.status === 'error' && typeof ev.error === 'string') toast(ev.error, 'error');
+          } else if (type === 'error') {
+            toast(String(ev.message ?? 'Render failed'), 'error');
+            setMessages(history);
+          }
+        },
+        controller.signal,
+      );
+    } catch (err) {
+      if (err instanceof ApiError && err.status === 402) {
+        openUpgrade(err.message);
+        setMessages(history);
+      } else if (!(err instanceof DOMException && err.name === 'AbortError')) {
+        toast(err instanceof Error ? err.message : 'Render failed', 'error');
+        setMessages(history);
+      }
+    } finally {
+      setStreaming(false);
+      abortRef.current = null;
+      refreshUsage();
+    }
+  }
+
   const currentModel = models.find((m) => m.slug === modelSlug);
   const modeModels = models.filter((m) => (mode === 'chat' ? (m.capability ?? 'chat') === 'chat' : m.capability === mode));
   const groupedModeModels = useMemo(() => {
@@ -756,7 +805,30 @@ export function ChatClient() {
                       </div>
                       {m.note && <p className="text-body-soft text-xs">{m.note}</p>}
                     </div>
-                  ) : <Markdown content={m.content} />}
+                  ) : (() => {
+                    const { text, actions } = parseRenderTags(m.content);
+                    return (
+                      <>
+                        <Markdown content={text || 'Here you go — pick a render option below. 👇'} />
+                        {actions.length > 0 && (
+                          <div className="mt-2 flex flex-wrap gap-2">
+                            {actions.map((a, ai) => (
+                              <button
+                                key={`${a.kind}-${ai}`}
+                                type="button"
+                                disabled={streaming}
+                                className="btn-leaf px-4 py-1.5 text-xs disabled:opacity-40"
+                                onClick={() => void runRenderAction(a)}
+                              >
+                                {a.kind === 'image' ? '🖼 Render as image' : '🎬 Render as video'}
+                                {' '}· {FLAT_COST[a.kind].toLocaleString('en-IN')} tokens
+                              </button>
+                            ))}
+                          </div>
+                        )}
+                      </>
+                    );
+                  })()}
                 </div>
                 {m.role === 'user' ? (
                   <div className="mt-1 flex items-center gap-0.5">

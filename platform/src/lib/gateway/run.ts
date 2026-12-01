@@ -6,6 +6,7 @@ import { decryptSecret } from '@/lib/crypto';
 import { adapterForProvider } from '@/lib/gateway/registry';
 import { PLATFORM_SYSTEM_PROMPT } from '@/lib/gateway/system';
 import { buildContextBlock, withContext } from '@/lib/context';
+import { buildRenderSystemHint, intentFromMessages } from '@/lib/render-intent';
 import { GatewayError, messageText, type ChatMessage } from '@/lib/gateway/types';
 
 type PlanRow = {
@@ -350,9 +351,15 @@ async function attemptChat(
       const firstTokenTimer = setTimeout(() => { timedOut = true; internal.abort(); }, 45_000);
       const hardTimer = setTimeout(() => { timedOut = true; internal.abort(); }, 240_000);
 
+      const renderIntent = opts.messages.some((m) => m.role === 'system')
+        ? null
+        : intentFromMessages(opts.messages);
+      const platformPrompt = renderIntent
+        ? `${PLATFORM_SYSTEM_PROMPT}\n\n${buildRenderSystemHint(renderIntent)}`
+        : PLATFORM_SYSTEM_PROMPT;
       const wireMessages: ChatMessage[] = opts.messages.some((m) => m.role === 'system')
         ? opts.messages
-        : [withContext(PLATFORM_SYSTEM_PROMPT, contextBlock), ...opts.messages];
+        : [withContext(platformPrompt, contextBlock), ...opts.messages];
 
       if (!closed) controller.enqueue(sse({ type: 'meta', conversationId, model: model.slug, usageRecordId }));
       try {
