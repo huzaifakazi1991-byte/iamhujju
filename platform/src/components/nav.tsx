@@ -23,6 +23,15 @@ function SunIcon() {
   );
 }
 
+function GearIcon() {
+  return (
+    <svg viewBox="0 0 20 20" width="16" height="16" fill="none" stroke="currentColor" strokeWidth="1.6" strokeLinecap="round" strokeLinejoin="round" aria-hidden>
+      <circle cx="10" cy="10" r="2.6" />
+      <path d="M10 2.5v2M10 15.5v2M17.5 10h-2M4.5 10h-2M15.3 4.7l-1.4 1.4M6.1 13.9l-1.4 1.4M15.3 15.3l-1.4-1.4M6.1 6.1 4.7 4.7" />
+    </svg>
+  );
+}
+
 function MoonIcon() {
   return (
     <svg viewBox="0 0 20 20" width="16" height="16" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round" aria-hidden>
@@ -119,6 +128,14 @@ export function Nav() {
           {loaded && me ? (
             <>
               <Link
+                href="/settings"
+                title="Settings — password, sessions & account"
+                aria-label="Settings"
+                className="btn-ghost shrink-0 px-3 py-1.5 text-sm"
+              >
+                <GearIcon />
+              </Link>
+              <Link
                 href="/profile"
                 title={`${me.name?.trim() || me.email} — profile`}
                 className="group flex shrink-0 items-center gap-2 rounded-full border border-forest/10 py-1 pl-1 pr-3 transition-colors hover:border-leaf/40 dark:border-white/10"
@@ -174,6 +191,7 @@ export function Nav() {
               <Link key={l.href} href={l.href} className="rounded-lg px-3 py-2 text-sm font-medium transition-colors hover:bg-leaf/8 dark:hover:bg-leaf/10">{l.label}</Link>
             ))}
             {me?.role === 'ADMIN' && <Link href="/admin" className="rounded-lg px-3 py-2 text-sm font-medium text-leaf-deep dark:text-leaf">Admin</Link>}
+            {me && <Link href="/settings" className="rounded-lg px-3 py-2 text-sm font-medium">Settings</Link>}
             {me && <Link href="/profile" className="rounded-lg px-3 py-2 text-sm font-medium">Profile</Link>}
             <div className="mt-2 flex gap-2">
               {me ? (
