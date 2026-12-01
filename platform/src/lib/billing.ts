@@ -10,8 +10,9 @@ async function applyUpgrade(opts: {
   interval: 'monthly' | 'yearly';
   orderId: string;
   paymentId: string;
+  amountPaise?: number;
 }) {
-  const { userId, planSlug, interval, orderId, paymentId } = opts;
+  const { userId, planSlug, interval, orderId, paymentId, amountPaise } = opts;
   const already = await prisma.payment.findUnique({ where: { razorpayPaymentId: paymentId } });
   if (already) return ok({ ok: true, alreadyProcessed: true });
 
@@ -20,7 +21,20 @@ async function applyUpgrade(opts: {
 
   const tokens = interval === 'yearly' ? plan.monthlyTokens * 12 : plan.monthlyTokens;
   const now = new Date();
-  const periodEnd = new Date(now.getTime() + 30 * 24 * 3600 * 1000);
+  const periodDays = interval === 'yearly' ? 365 : 30;
+  const periodEnd = new Date(now.getTime() + periodDays * 24 * 3600 * 1000);
+
+  // Defense-in-depth: the order was created server-side, but if a paid amount
+  // was supplied, verify it matches the plan price before granting anything.
+  if (amountPaise !== undefined) {
+    const expectedInrPaise =
+      interval === 'yearly'
+        ? plan.priceYearlyInrPaise
+        : plan.priceMonthlyInrPaise;
+    if (expectedInrPaise !== null && expectedInrPaise !== undefined && amountPaise !== expectedInrPaise) {
+      return fail(400, 'Payment amount does not match the plan price. No tokens were granted.');
+    }
+  }
 
   const payment = await prisma.$transaction(async (tx) => {
     const payment = await tx.payment.create({
@@ -61,10 +75,15 @@ async function applyUpgrade(opts: {
   return ok({ ok: true, granted: tokens, plan: plan.slug });
 }
 
-async function applyTopup(opts: { userId: string; packId: string; orderId: string; paymentId: string }) {
-  const { userId, packId, orderId, paymentId } = opts;
+async function applyTopup(opts: { userId: string; packId: string; orderId: string; paymentId: string; amountPaise?: number }) {
+  const { userId, packId, orderId, paymentId, amountPaise } = opts;
   const pack = findTopupPack(packId);
   if (!pack) return fail(404, 'Top-up pack not found.');
+
+  // Defense-in-depth: verify the paid amount matches the pack price.
+  if (amountPaise !== undefined && amountPaise !== pack.inrPaise) {
+    return fail(400, 'Payment amount does not match the pack price. No tokens were granted.');
+  }
 
   const already = await prisma.payment.findUnique({ where: { razorpayPaymentId: paymentId } });
   if (already) return ok({ ok: true, alreadyProcessed: true });
@@ -90,17 +109,70 @@ async function applyTopup(opts: { userId: string; packId: string; orderId: strin
   return ok({ ok: true, granted: pack.tokens, topup: pack.id });
 }
 
-export function completeFromOrderNotes(notes: Record<string, string>, orderId: string, paymentId: string, actorId: string) {
+export function completeFromOrderNotes(notes: Record<string, string>, orderId: string, paymentId: string, actorId: string, amountPaise?: number) {
   if (notes.userId !== actorId) return fail(403, 'This order belongs to a different account.');
-  if (notes.topup) return applyTopup({ userId: actorId, packId: notes.topup, orderId, paymentId });
+  if (notes.topup) return applyTopup({ userId: actorId, packId: notes.topup, orderId, paymentId, amountPaise });
   if (!notes.planSlug) return ok({ ok: true, skipped: 'missing plan metadata' });
   const interval = notes.interval === 'yearly' ? 'yearly' : 'monthly';
-  return applyUpgrade({ userId: actorId, planSlug: notes.planSlug, interval, orderId, paymentId });
+  return applyUpgrade({ userId: actorId, planSlug: notes.planSlug, interval, orderId, paymentId, amountPaise });
 }
 
-export function completeFromWebhook(notes: Record<string, string>, orderId: string, paymentId: string) {
+export function completeFromWebhook(notes: Record<string, string>, orderId: string, paymentId: string, amountPaise?: number) {
   if (!notes.userId || (!notes.planSlug && !notes.topup)) return ok({ ok: true, skipped: 'missing metadata' });
-  if (notes.topup) return applyTopup({ userId: notes.userId, packId: notes.topup, orderId, paymentId });
+  if (notes.topup) return applyTopup({ userId: notes.userId, packId: notes.topup, orderId, paymentId, amountPaise });
   const interval = notes.interval === 'yearly' ? 'yearly' : 'monthly';
-  return applyUpgrade({ userId: notes.userId, planSlug: notes.planSlug, interval, orderId, paymentId });
+  return applyUpgrade({ userId: notes.userId, planSlug: notes.planSlug, interval, orderId, paymentId, amountPaise });
+}
+
+/**
+ * Handle a Razorpay `payment.refunded` webhook: mark the payment refunded,
+ * cancel the subscription it created (plan purchases), and claw back the
+ * granted tokens (floored at zero) with an append-only ledger entry.
+ */
+export async function refundFromWebhook(paymentId: string) {
+  const payment = await prisma.payment.findUnique({ where: { razorpayPaymentId: paymentId } });
+  if (!payment) return ok({ ok: true, skipped: 'unknown payment' });
+  if (payment.status === 'refunded') return ok({ ok: true, alreadyProcessed: true });
+
+  const granted = BigInt(Math.max(0, payment.tokensGranted ?? 0));
+
+  await prisma.$transaction(async (tx) => {
+    await tx.payment.update({ where: { id: payment.id }, data: { status: 'refunded' } });
+
+    if (payment.razorpayOrderId) {
+      await tx.subscription.updateMany({
+        where: { userId: payment.userId, stripeSubscriptionId: `razorpay_sub_${payment.razorpayOrderId}`, status: 'active' },
+        data: { status: 'canceled' },
+      });
+    }
+
+    if (granted > 0) {
+      const bal = await tx.tokenBalance.findUnique({ where: { userId: payment.userId } });
+      if (bal) {
+        const deduction = bal.available < granted ? bal.available : granted; // floor at zero
+        if (deduction > 0) {
+          const updated = await tx.tokenBalance.update({
+            where: { userId: payment.userId },
+            data: { available: { decrement: deduction } },
+          });
+          await tx.tokenLedger.create({
+            data: {
+              userId: payment.userId,
+              delta: -deduction,
+              reason: 'refund',
+              referenceId: payment.id,
+              balanceAfter: updated.available,
+            },
+          });
+        }
+      }
+    }
+  });
+
+  await sendMail({
+    to: (await prisma.user.findUnique({ where: { id: payment.userId }, select: { email: true } }))?.email ?? '',
+    subject: 'Refund processed',
+    text: `Your payment ${paymentId} has been refunded. Any unused tokens from that purchase (up to ${granted.toLocaleString()}) have been removed from your balance.`,
+  });
+  return ok({ ok: true, refunded: true, tokensClawedBack: Number(granted) });
 }

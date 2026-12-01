@@ -18,7 +18,7 @@ export async function POST(req: Request) {
       return fail(400, 'Payment signature verification failed. No charge was applied.');
     }
     const order = await fetchOrder(body.razorpay_order_id);
-    return await completeFromOrderNotes(order.notes ?? {}, body.razorpay_order_id, body.razorpay_payment_id, actor.id);
+    return await completeFromOrderNotes(order.notes ?? {}, body.razorpay_order_id, body.razorpay_payment_id, actor.id, order.amount);
   } catch (err) {
     return handleError(err);
   }
