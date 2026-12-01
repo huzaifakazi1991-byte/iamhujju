@@ -11,20 +11,20 @@ import { GallerySection, VideoShowcaseSection } from '@/components/gallery';
 import { api } from '@/lib/client';
 
 const FEATURES = [
-  { icon: '🔀', title: 'One gateway, every provider', body: 'Mistral, OpenAI, Anthropic, Groq or anything OpenAI-compatible — paste a key in the admin vault and its models appear instantly. No redeploys, no code changes.' },
-  { icon: '⏱️', title: 'Token metering that adds up', body: 'Every prompt and completion token is counted per request, deducted atomically, and streamed live to your balance. Abandoned streams still bill what was consumed.' },
-  { icon: '🔐', title: 'Server-side gating', body: 'Plan, rate limit, daily quota, balance and admin-enabled model are all verified on the server for every single request — never the client.' },
-  { icon: '🔑', title: 'Programmatic access', body: 'Create personal API keys and call the OpenAI-compatible /api/v1/chat/completions endpoint from any SDK or tool.' },
+  { icon: '🎬', title: 'AI video generation', body: 'Text-to-video with Wan 2.2, rendered on our own GPUs. Flat 8,000 tokens per video — watch it in-chat, download it, or publish it to your public gallery.' },
+  { icon: '🖼️', title: 'AI image generation', body: 'FLUX.1 Schnell renders in seconds for a flat 1,000 tokens. Every image is saved to your account and can be shared to your public gallery.' },
+  { icon: '💬', title: 'Frontier chat models', body: 'Chat with leading AI models in one place, with workspaces and persistent memory to keep long projects organised.' },
+  { icon: '🇮🇳', title: 'Honest, prepaid billing', body: 'Buy token packs in Indian rupees through Razorpay — one-time top-ups, never a recurring charge. If a render fails, your tokens are refunded automatically.' },
 ];
 
 const STATS = [
-  { value: '4', label: 'providers, one gateway' },
-  { value: '50M+', label: 'daily tokens on Business' },
-  { value: '<1s', label: 'model onboarding after key paste' },
-  { value: '100%', label: 'server-side gating' },
+  { value: '1/day', label: 'free AI video on the Free tier' },
+  { value: 'from ₹2', label: 'per AI image (flat 1,000 tokens)' },
+  { value: 'from ₹11', label: 'per AI video (flat 8,000 tokens)' },
+  { value: '0', label: 'subscriptions — prepaid packs only' },
 ];
 
-const TRUST = ['OpenAI-compatible', 'Mistral', 'Anthropic', 'Groq', 'Streaming SSE', 'Stripe billing', 'Neon Postgres', 'Redis rate limits'];
+const TRUST = ['Razorpay payments in ₹', 'Prepaid token packs', 'No subscription', 'Failed renders auto-refunded', 'Own-GPU rendering', 'Wan 2.2 video', 'FLUX.1 Schnell images', 'OpenAI-compatible API'];
 
 export default function LandingPage() {
   const [authed, setAuthed] = useState(false);
@@ -46,7 +46,7 @@ export default function LandingPage() {
                 className="mb-6 inline-flex items-center gap-2 rounded-full border border-leaf/35 bg-leaf/10 px-4 py-1 text-sm font-medium text-leaf-deep dark:text-leaf-glow"
               >
                 <span className="inline-block h-1.5 w-1.5 rounded-full bg-leaf" />
-                Runs out of the box on the built-in mock provider
+                Built in India 🇮🇳 · Prepaid tokens · No subscription
               </motion.p>
               <h1 className="text-display mx-auto max-w-5xl">
                 <motion.span
@@ -55,17 +55,9 @@ export default function LandingPage() {
                   animate={{ opacity: 1, y: 0 }}
                   transition={{ duration: 0.7, delay: 0.08, ease: [0.22, 1, 0.36, 1] }}
                 >
-                  Grow beyond
-                </motion.span>
-                <motion.span
-                  className="block"
-                  initial={{ opacity: 0, y: 24 }}
-                  animate={{ opacity: 1, y: 0 }}
-                  transition={{ duration: 0.7, delay: 0.22, ease: [0.22, 1, 0.36, 1] }}
-                >
-                  one model.{' '}
+                  Generate AI images & video.
                   <span className="bg-gradient-to-r from-leaf-deep via-leaf-glow to-amber bg-clip-text text-transparent dark:from-leaf-glow dark:via-leaf dark:to-amber">
-                    For everyone.
+                    {' '}Pay in ₹, not subscriptions.
                   </span>
                 </motion.span>
               </h1>
@@ -75,7 +67,7 @@ export default function LandingPage() {
                 transition={{ duration: 0.6, delay: 0.36, ease: [0.22, 1, 0.36, 1] }}
                 className="text-body-soft mx-auto mt-7 max-w-2xl text-lg leading-relaxed"
               >
-                A multi-provider AI playground with transparent metering. Sign up free, chat instantly on the mock provider, upgrade when you outgrow it.
+                IamHujju (iamhujju.com) is an AI generation service: create images and videos on our own GPUs and chat with frontier AI models — all from one account. Buy prepaid token packs in Indian rupees via Razorpay. Free tier included, no card required to try, and failed renders are refunded automatically.
               </motion.p>
               <div className="mt-10 flex flex-col items-center justify-center gap-3 sm:flex-row">
                 {authed ? (
@@ -154,18 +146,75 @@ export default function LandingPage() {
             </GlassCard>
           </LandingMotion>
         </section>
+        <section className="mx-auto max-w-6xl px-4 pb-24 sm:px-6">
+          <LandingMotion>
+            <div className="mx-auto max-w-3xl">
+              <h2 className="text-h2 text-center">Straight answers about who we are</h2>
+              <p className="text-body-soft mt-3 text-center">
+                No fine print, no catch. Here is exactly what IamHujju is and how your money works.
+              </p>
+              <div className="mt-8 flex flex-col gap-4">
+                {[
+                  {
+                    q: 'What is iamhujju.com?',
+                    a: 'An AI generation service where you create images (FLUX.1 Schnell), videos (Wan 2.2 text-to-video) and chat with AI models. Renders run on our own GPUs — not a reseller of someone else\u2019s credits.',
+                  },
+                  {
+                    q: 'How does payment work?',
+                    a: 'You buy prepaid token packs in Indian rupees (₹) through Razorpay, India\u2019s largest payment gateway. Each AI image costs a flat 1,000 tokens and each video a flat 8,000 tokens. Packs are one-time top-ups — there is no subscription and no automatic recurring charge.',
+                  },
+                  {
+                    q: 'What happens if a render fails?',
+                    a: 'You are refunded automatically, in full, to your token balance. Failed renders are never charged — this is enforced in our billing code, not a manual promise.',
+                  },
+                  {
+                    q: 'Who operates IamHujju?',
+                    a: 'IamHujju is built and operated from India by Huzaifa Kazi. Questions or concerns? Write to huzaifakazi1991@gmail.com — a real person answers. Full terms: /terms · Privacy: /privacy.',
+                  },
+                ].map((item) => (
+                  <GlassCard key={item.q} className="p-6">
+                    <h3 className="font-display text-base font-bold">{item.q}</h3>
+                    <p className="text-body-soft mt-1.5 text-[0.95rem] leading-relaxed">{item.a}</p>
+                  </GlassCard>
+                ))}
+              </div>
+            </div>
+          </LandingMotion>
+        </section>
       </main>
 
-      <footer className="border-t border-forest/8 pb-24 pt-8 md:py-8 dark:border-white/10">
-        <div className="text-body-soft mx-auto flex max-w-6xl flex-col items-center justify-between gap-3 px-4 text-sm sm:flex-row sm:px-6">
-          <span>© {new Date().getFullYear()} IamHujju — grown, not gated.</span>
-          <div className="flex flex-wrap justify-center gap-5 sm:justify-end">
-            <Link href="/pricing" className="transition-colors hover:text-leaf">Pricing</Link>
-            <Link href="/playground" className="transition-colors hover:text-leaf">Playground</Link>
-            <Link href="/dashboard" className="transition-colors hover:text-leaf">Dashboard</Link>
-            <Link href="/privacy" className="transition-colors hover:text-leaf">Privacy</Link>
-            <Link href="/terms" className="transition-colors hover:text-leaf">Terms</Link>
+      <footer className="border-t border-forest/8 pb-24 pt-10 md:py-10 dark:border-white/10">
+        <div className="mx-auto grid max-w-6xl gap-8 px-4 sm:grid-cols-3 sm:px-6">
+          <div>
+            <p className="font-display text-sm font-bold">IamHujju</p>
+            <p className="text-body-soft mt-2 text-sm leading-relaxed">
+              AI images, videos and chat — prepaid in ₹, rendered on our own GPUs. Operated from India by Huzaifa Kazi.
+            </p>
+            <a href="mailto:huzaifakazi1991@gmail.com" className="mt-3 inline-block text-sm font-semibold text-leaf-deep hover:underline dark:text-leaf">
+              huzaifakazi1991@gmail.com
+            </a>
           </div>
+          <div className="text-sm">
+            <p className="font-display text-sm font-bold">Product</p>
+            <div className="mt-2 flex flex-col gap-2">
+              <Link href="/playground" className="text-body-soft transition-colors hover:text-leaf">Playground</Link>
+              <Link href="/pricing" className="text-body-soft transition-colors hover:text-leaf">Pricing & token packs</Link>
+              <Link href="/gallery" className="text-body-soft transition-colors hover:text-leaf">Public gallery</Link>
+              <Link href="/dashboard" className="text-body-soft transition-colors hover:text-leaf">Dashboard</Link>
+            </div>
+          </div>
+          <div className="text-sm">
+            <p className="font-display text-sm font-bold">Legal & trust</p>
+            <div className="mt-2 flex flex-col gap-2">
+              <Link href="/terms" className="text-body-soft transition-colors hover:text-leaf">Terms of service</Link>
+              <Link href="/privacy" className="text-body-soft transition-colors hover:text-leaf">Privacy policy</Link>
+              <Link href="/pricing" className="text-body-soft transition-colors hover:text-leaf">Refunds on failed renders</Link>
+              <Link href="/#about" className="text-body-soft transition-colors hover:text-leaf">About us</Link>
+            </div>
+          </div>
+        </div>
+        <div className="text-body-soft mx-auto mt-8 max-w-6xl px-4 text-xs sm:px-6">
+          © {new Date().getFullYear()} IamHujju (iamhujju.com) · Payments processed in Indian rupees (₹) via Razorpay · Prepaid packs only — no auto-renewal · Failed renders are refunded automatically
         </div>
       </footer>
     </div>
