@@ -8,6 +8,7 @@ type RazorpayWebhook = {
   event: string;
   payload?: {
     payment?: { entity?: { id?: string; order_id?: string; payment_id?: string } };
+    refund?: { entity?: { id?: string; payment_id?: string; amount?: number } };
   };
 };
 
@@ -39,6 +40,17 @@ export async function POST(req: Request) {
     }
   }
 
+  // Razorpay's refund events live under the `refund.*` family (Stripe-style
+  // `payment.refunded` does not exist in Razorpay). `refund.processed` fires
+  // when the money has actually gone back to the customer — that is the safe
+  // point to claw back tokens (a merely-created refund can still fail).
+  if (event.event === 'refund.processed') {
+    const refund = event.payload?.refund?.entity;
+    if (!refund?.payment_id) return ok({ ok: true, skipped: 'missing refund payment reference' });
+    return await refundFromWebhook(refund.payment_id);
+  }
+
+  // Defensive: in case Razorpay ever emits a payment-level refund event.
   if (event.event === 'payment.refunded') {
     const payment = event.payload?.payment?.entity;
     if (!payment?.id) return ok({ ok: true, skipped: 'missing payment reference' });
