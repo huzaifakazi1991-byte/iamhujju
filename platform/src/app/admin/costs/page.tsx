@@ -16,6 +16,12 @@ type CostsData = {
   days: number; usdPerInr: number; tokenValueInr: number; tokenValueBasis: string;
   providers: ProviderCost[];
   totals: { renders: number; completed: number; costInr: number; revenueInr: number; marginPct: number | null };
+  storage: {
+    storedGb: number | null; windowGb: number; rendersMeasured: number;
+    storageUsedPctOfFree: number | null; storageCostInr: number; egressCostInr: number;
+    egressBasisNote: string; providerLabel: string;
+    freeStorageGb: number; freeEgressGb: number; usdPerGbMonth: number; usdPerGbEgress: number;
+  };
 };
 
 const inr = (n: number) => `₹${n.toLocaleString('en-IN', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`;
@@ -64,7 +70,12 @@ export default function AdminCostsPage() {
             {d === 1 ? '24 hours' : `${d} days`}
           </button>
         ))}
-        {data && <span className="ml-auto text-xs text-ink-soft dark:text-white/55">FX ₹{data.usdPerInr.toFixed(2)}/$ · token value {(data.tokenValueInr * 1000).toFixed(2)} ₹/1k ({data.tokenValueBasis})</span>}
+        {data && (
+          <span className="ml-auto flex items-center gap-3 text-xs text-ink-soft dark:text-white/55">
+            <a href={`/api/admin/costs/export?days=${days}`} className="btn-ghost px-3 py-1 text-xs">⬇ Export CSV (reconcile vs RunPod)</a>
+            FX ₹{data.usdPerInr.toFixed(2)}/$ · token value {(data.tokenValueInr * 1000).toFixed(2)} ₹/1k ({data.tokenValueBasis})
+          </span>
+        )}
       </div>
 
       {data && data.totals.renders > 0 && (
@@ -73,6 +84,26 @@ export default function AdminCostsPage() {
           <div className="card p-4"><p className="text-xs text-ink-soft dark:text-white/55">Est. GPU cost</p><p className="mt-1 text-xl font-bold">{inr(data.totals.costInr)}</p></div>
           <div className="card p-4"><p className="text-xs text-ink-soft dark:text-white/55">Token revenue (worst case)</p><p className="mt-1 text-xl font-bold">{inr(data.totals.revenueInr)}</p></div>
           <div className="card p-4"><p className="text-xs text-ink-soft dark:text-white/55">Margin</p><p className={`mt-1 text-xl font-bold ${data.totals.marginPct !== null && data.totals.marginPct >= 0 ? 'text-green-600 dark:text-green-400' : 'text-red-600 dark:text-red-400'}`}>{data.totals.marginPct === null ? '—' : `${data.totals.marginPct}%`}</p></div>
+        </div>
+      )}
+
+      {data && data.storage.storedGb !== null && (
+        <div className="mb-8 grid gap-4 sm:grid-cols-3">
+          <div className="card p-4">
+            <p className="text-xs text-ink-soft dark:text-white/55">Storage used ({data.storage.providerLabel})</p>
+            <p className="mt-1 text-xl font-bold">{data.storage.storedGb} GB<span className="text-sm font-normal text-ink-soft dark:text-white/50"> / {data.storage.freeStorageGb} GB free</span></p>
+            <p className="mt-1 text-xs text-ink-soft dark:text-white/50">{data.storage.storageUsedPctOfFree}% of free tier · est. overage {inr(data.storage.storageCostInr)}/mo beyond free</p>
+          </div>
+          <div className="card p-4">
+            <p className="text-xs text-ink-soft dark:text-white/55">Egress (media rendered in window)</p>
+            <p className="mt-1 text-xl font-bold">{data.storage.windowGb} GB<span className="text-sm font-normal text-ink-soft dark:text-white/50"> / {data.storage.freeEgressGb} GB free/mo</span></p>
+            <p className="mt-1 text-xs text-ink-soft dark:text-white/50">est. {inr(data.storage.egressCostInr)} · ${data.storage.usdPerGbEgress}/GB beyond free · {data.storage.egressBasisNote}</p>
+          </div>
+          <div className="card p-4">
+            <p className="text-xs text-ink-soft dark:text-white/55">Total infra est. (GPU + storage + egress)</p>
+            <p className="mt-1 text-xl font-bold">{inr(Math.round((data.totals.costInr + data.storage.storageCostInr + data.storage.egressCostInr) * 100) / 100)}</p>
+            <p className="mt-1 text-xs text-ink-soft dark:text-white/50">for the selected {days === 1 ? '24 hours' : `${days} days`} · storage overage is monthly, not per-window</p>
+          </div>
         </div>
       )}
 
@@ -120,6 +151,8 @@ export default function AdminCostsPage() {
           <li><strong>Token revenue</strong> = completed renders × flat token fee (image 1,000 / video 8,000) × cheapest top-up pack price — the worst case. Actual revenue is higher.</li>
           <li>Failed and aborted renders cost GPU time but bill nothing — the <strong>failed</strong> count is your invisible cost line.</li>
           <li>Adjust the USD/hr per provider if you switch GPU class in RunPod (it takes effect immediately, no redeploy).</li>
+          <li><strong>Storage / egress</strong> = size of each render's media file (captured at completion) vs Supabase free tier (1 GB storage, 5 GB egress). Overage rates: $0.021/GB-mo storage, $0.09/GB egress. Egress is a lower bound — replays add more.</li>
+          <li><strong>Reconciliation</strong>: export the CSV and compare its GPU-minutes and ₹ totals against your RunPod billing page for the same window.</li>
         </ul>
       </div>
     </div>

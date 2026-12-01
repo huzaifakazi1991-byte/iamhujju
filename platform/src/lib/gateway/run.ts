@@ -172,6 +172,8 @@ export async function settle(opts: {
   latencyMs: number;
   renderJobId?: string;
   resultUrl?: string | null;
+  /** Size of the rendered media file in bytes (renders only). */
+  outputBytes?: number | null;
 }) {
   const { check, outcome } = opts;
   const actual = BigInt(outcome.promptTokens + outcome.completionTokens);
@@ -203,6 +205,7 @@ export async function settle(opts: {
           cost,
           status: outcome.status,
           latencyMs: opts.latencyMs,
+          outputBytes: opts.outputBytes ?? null,
         },
       });
 
@@ -299,6 +302,7 @@ async function settleRender(
     latencyMs: number;
     renderJobId: string;
     resultUrl?: string | null;
+    outputBytes?: number | null;
   },
   actual: bigint,
   reserve: bigint,
@@ -333,6 +337,7 @@ async function settleRender(
         cost,
         status: opts.outcome.status,
         latencyMs: opts.latencyMs,
+        outputBytes: opts.outputBytes ?? null,
       },
     });
     await tx.tokenBalance.updateMany({

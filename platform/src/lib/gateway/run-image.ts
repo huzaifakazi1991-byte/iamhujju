@@ -197,6 +197,21 @@ export async function reserveRenderTransaction(opts: {
   });
 }
 
+/**
+ * Best-effort size capture for storage/egress accounting: HEAD the public
+ * media URL and read Content-Length. Never fails a render — any error just
+ * means the size is unknown (null) for that row.
+ */
+async function mediaContentLength(url: string): Promise<number | null> {
+  try {
+    const res = await fetch(url, { method: 'HEAD', signal: AbortSignal.timeout(5_000) });
+    const len = Number(res.headers.get('content-length'));
+    return Number.isFinite(len) && len > 0 ? len : null;
+  } catch {
+    return null;
+  }
+}
+
 export async function executeImageRun(opts: {
   userId: string;
   isAdmin: boolean;
@@ -332,6 +347,7 @@ export async function executeImageRun(opts: {
       let url: string | null = null;
       let note: string | null = null;
       let errorMessage: string | null = null;
+      let outputBytes: number | null = null;
       let submittedJobId: string | null = null;
       let submitError: unknown = null;
 
@@ -370,6 +386,7 @@ export async function executeImageRun(opts: {
           );
           url = result.url;
           note = result.note ?? null;
+          outputBytes = await mediaContentLength(url);
         }
       } catch (err) {
         submitError = err;
@@ -407,6 +424,7 @@ export async function executeImageRun(opts: {
             latencyMs,
             renderJobId,
             resultUrl: url,
+            outputBytes,
           });
           await prisma.message.update({ where: { id: assistantMsgId }, data: { content: imageContent(url, note, kind), tokensOut: completionTokens } });
           await prisma.renderJob.update({ where: { id: renderJobId }, data: { messageDelivered: true } }).catch(() => undefined);

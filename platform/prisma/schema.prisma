@@ -324,6 +324,7 @@ model UsageRecord {                     // one per gateway request, success or f
   cost            Decimal  @default(0)  // computed from model multipliers
   status          String                // streaming, completed, aborted, error, blocked
   latencyMs       Int?
+  outputBytes     Int?     // size of the rendered media file (storage/egress cost accounting)
   createdAt       DateTime @default(now())
   User            User     @relation(fields: [userId], references: [id])
   Model           Model?   @relation(fields: [modelId], references: [id])

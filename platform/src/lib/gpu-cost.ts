@@ -73,3 +73,62 @@ export async function setProviderCostRates(rates: Record<string, unknown>): Prom
   });
   return { ...GPU_COST_RATES_DEFAULT, ...clean };
 }
+
+/**
+ * Supabase Storage / CDN cost model (output media lives in the public
+ * `iamhujju-outputs` bucket). Numbers per supabase.com/pricing: Free tier
+ * includes 1 GB file storage and 5 GB egress; paid overage is ~$0.021/GB-mo
+ * for storage and ~$0.09/GB for (uncached) egress.
+ */
+export const STORAGE_COST = {
+  freeStorageGb: 1,
+  freeEgressGb: 5,
+  usdPerGbMonth: 0.021,
+  usdPerGbEgress: 0.09,
+  providerLabel: 'Supabase Storage (free tier)',
+} as const;
+
+export type StorageEgressCosts = {
+  storedGb: number | null; // all-time media bytes
+  windowGb: number; // media bytes rendered inside the window
+  rendersMeasured: number;
+  storageUsedPctOfFree: number | null;
+  storageCostInr: number; // monthly, only the part beyond the free tier
+  egressCostInr: number; // window estimate — each render is downloaded at least once
+  egressBasisNote: string;
+};
+
+/** Aggregate stored + window media bytes from UsageRecord.outputBytes. */
+export async function getStorageEgressCosts(windowDays: number, usdPerInr: number): Promise<StorageEgressCosts> {
+  const since = new Date(Date.now() - windowDays * 24 * 3600 * 1000);
+  const [all, win] = await Promise.all([
+    prisma.usageRecord.aggregate({
+      _sum: { outputBytes: true },
+      _count: { outputBytes: true },
+      where: { outputBytes: { not: null } },
+    }),
+    prisma.usageRecord.aggregate({
+      _sum: { outputBytes: true },
+      _count: { outputBytes: true },
+      where: { createdAt: { gte: since }, outputBytes: { not: null } },
+    }),
+  ]);
+  const allBytes = Number(all._sum.outputBytes ?? 0);
+  const windowBytes = Number(win._sum.outputBytes ?? 0);
+  const storedGb = allBytes > 0 ? Math.round((allBytes / 1e9) * 1000) / 1000 : null;
+  const storageCostInr = storedGb !== null
+    ? Math.round(Math.max(0, storedGb - STORAGE_COST.freeStorageGb) * STORAGE_COST.usdPerGbMonth * usdPerInr * 100) / 100
+    : 0;
+  const egressGb = windowBytes / 1e9;
+  const egressCostInr = Math.round(Math.max(0, egressGb - STORAGE_COST.freeEgressGb) * STORAGE_COST.usdPerGbEgress * usdPerInr * 100) / 100;
+
+  return {
+    storedGb,
+    windowGb: Math.round(egressGb * 1000) / 1000,
+    rendersMeasured: all._count.outputBytes,
+    storageUsedPctOfFree: storedGb !== null ? Math.round((storedGb / STORAGE_COST.freeStorageGb) * 1000) / 10 : null,
+    storageCostInr,
+    egressCostInr,
+    egressBasisNote: 'lower bound — counts one download per render; user replays add egress',
+  };
+}
