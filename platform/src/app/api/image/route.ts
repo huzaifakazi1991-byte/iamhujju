@@ -17,6 +17,7 @@ export async function POST(req: Request) {
       prompt: body.prompt,
       kind,
       conversationId: body.conversationId ?? null,
+      workspaceId: body.workspaceId ?? null,
       signal: req.signal,
     });
     return new Response(stream, {

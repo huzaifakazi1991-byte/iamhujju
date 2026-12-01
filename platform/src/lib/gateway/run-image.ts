@@ -5,7 +5,7 @@ import { decryptSecret } from '@/lib/crypto';
 import { GatewayError, type ImageKind } from '@/lib/gateway/types';
 import { nowUtcDayStart } from '@/lib/tokens';
 
-import { FLAT_COST, renderCostTokens, videoCapError } from '@/lib/gateway/render-pricing';
+import { FLAT_COST, RENDER_PENDING_TEXT, renderCostTokens, videoCapError } from '@/lib/gateway/render-pricing';
 
 // Serverless cold starts (container boot + model load from the network volume)
 // can exceed the default 2-minute image window; override in the environment
@@ -55,6 +55,7 @@ export async function executeImageRun(opts: {
   prompt: string;
   kind: ImageKind;
   conversationId?: string | null;
+  workspaceId?: string | null;
   signal: AbortSignal;
 }): Promise<ReadableStream<Uint8Array>> {
   const messages = [{ role: 'user' as const, content: opts.prompt }];
@@ -75,18 +76,26 @@ export async function executeImageRun(opts: {
   const sse = (obj: unknown) => encoder.encode(`data: ${JSON.stringify(obj)}\n\n`);
 
   let conversationId = opts.conversationId ?? null;
+  let workspaceId = opts.workspaceId ?? null;
   if (conversationId) {
     const existing = await prisma.conversation.findFirst({ where: { id: conversationId, userId: opts.userId } });
     if (!existing) conversationId = null;
+    else workspaceId = existing.workspaceId;
   }
   if (!conversationId) {
-    const conv = await prisma.conversation.create({ data: { userId: opts.userId, modelId: model.id, title: opts.prompt.slice(0, 80) } });
+    if (workspaceId) {
+      const ws = await prisma.workspace.findFirst({ where: { id: workspaceId, userId: opts.userId }, select: { id: true } });
+      if (!ws) workspaceId = null;
+    }
+    const conv = await prisma.conversation.create({ data: { userId: opts.userId, modelId: model.id, title: opts.prompt.slice(0, 80), workspaceId } });
     conversationId = conv.id;
   }
 
   const userMsg = await prisma.message.create({ data: { conversationId, role: 'user', content: opts.prompt, tokensIn: check.promptTokens } });
   void userMsg;
-  const assistantMsg = await prisma.message.create({ data: { conversationId, role: 'assistant', content: '' } });
+  // The placeholder doubles as the cross-navigation marker: renders outlive
+  // the browser request, so a returning user sees this instead of a blank bubble.
+  const assistantMsg = await prisma.message.create({ data: { conversationId, role: 'assistant', content: RENDER_PENDING_TEXT } });
 
   const credential = model.Provider.encryptedKey ? decryptSecret(model.Provider.encryptedKey) : null;
   const adapter = adapterForProvider(model.Provider.kind || model.Provider.name);
@@ -97,10 +106,11 @@ export async function executeImageRun(opts: {
     async start(controller) {
       let closed = false;
       const internal = new AbortController();
-      const onOuterAbort = () => internal.abort();
-      if (opts.signal.aborted) internal.abort();
-      else opts.signal.addEventListener('abort', onOuterAbort, { once: true });
-      const timer = setTimeout(() => internal.abort(), kind === 'video' ? VIDEO_TIMEOUT_MS : IMAGE_TIMEOUT_MS);
+      // Deliberately NOT tied to opts.signal (the browser request): switching
+      // chats or navigating the site must never cancel GPU work. The render
+      // only dies via its own timeout — the result is persisted either way.
+      let timedOut = false;
+      const timer = setTimeout(() => { timedOut = true; internal.abort(); }, kind === 'video' ? VIDEO_TIMEOUT_MS : IMAGE_TIMEOUT_MS);
 
       if (!closed) controller.enqueue(sse({ type: 'meta', conversationId, model: model.slug, usageRecordId, capability: kind }));
 
@@ -124,15 +134,16 @@ export async function executeImageRun(opts: {
           note = result.note ?? null;
         }
       } catch (err) {
-        if (opts.signal.aborted) status = 'aborted';
-        else {
+        if (timedOut) {
+          status = 'aborted';
+          errorMessage = 'Render timed out — the GPU took longer than the allowed window.';
+        } else {
           status = 'error';
           errorMessage = err instanceof Error ? err.message : 'The render failed.';
           if (!closed) controller.enqueue(sse({ type: 'error', message: errorMessage }));
         }
       } finally {
         clearTimeout(timer);
-        opts.signal.removeEventListener('abort', onOuterAbort);
       }
 
       const completionTokens = status === 'completed' ? renderCostTokens(model.flatCostTokens, kind) : 0;
@@ -148,7 +159,7 @@ export async function executeImageRun(opts: {
       } else if (status !== 'completed') {
         try {
           const text = status === 'aborted'
-            ? 'Render cancelled — the request timed out or the page was closed before the GPU finished. You were not charged for the render.'
+            ? 'Render timed out — the GPU took longer than the allowed window. You were not charged for the render.'
             : `Render failed: ${errorMessage ?? 'unknown error'}`;
           await prisma.message.update({ where: { id: assistantMsg.id }, data: { content: text } });
           await prisma.conversation.update({ where: { id: conversationId }, data: { updatedAt: new Date() } });

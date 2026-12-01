@@ -115,6 +115,8 @@ export function ChatClient() {
   const [streaming, setStreaming] = useState(false);
   const [elapsed, setElapsed] = useState(0);
   const [sidebarOpen, setSidebarOpen] = useState(false);
+  const [workspaces, setWorkspaces] = useState<{ id: string; name: string }[]>([]);
+  const [workspaceId, setWorkspaceId] = useState<string | null>(null);
   const [usage, setUsage] = useState<Usage | null>(null);
   const [attachments, setAttachments] = useState<Attachment[]>([]);
   const [linkOpen, setLinkOpen] = useState(false);
@@ -151,6 +153,9 @@ export function ChatClient() {
       .catch((err) => toast(err instanceof ApiError ? err.message : 'Could not load models', 'error'));
     api<{ conversations: Conversation[] }>('/api/conversations')
       .then((d) => setConversations(d.conversations))
+      .catch(() => undefined);
+    api<{ workspaces: { id: string; name: string }[] }>('/api/workspaces')
+      .then((d) => setWorkspaces(d.workspaces))
       .catch(() => undefined);
     refreshUsage();
   }, [toast, refreshUsage]);
@@ -203,30 +208,59 @@ export function ChatClient() {
     return () => window.removeEventListener('keydown', onKey);
   }, [sidebarOpen, upgradeMsg]);
 
+  function mapServerMsg(m: { role: string; content: string }): Msg {
+    const media = /^\[\[(image|video):(.*?)\]\]/.exec(m.content);
+    if (media) {
+      const rest = m.content.slice(media[0].length).trim();
+      const isVideo = media[1] === 'video' || media[2].toLowerCase().includes('.mp4');
+      return {
+        role: m.role as Msg['role'],
+        content: rest,
+        ...(isVideo ? { videoUrl: media[2] } : { imageUrl: media[2] }),
+        note: rest || undefined,
+      };
+    }
+    return { role: m.role as Msg['role'], content: m.content };
+  }
+
   async function openConversation(id: string) {
     setSidebarOpen(false);
     if (streaming) cancelRun();
     try {
-      const d = await api<{ conversation: { id: string; messages: { role: string; content: string }[] } }>(`/api/conversations/${id}`);
+      const d = await api<{ conversation: { id: string; messages: { role: string; content: string }[]; workspaceId: string | null } }>(`/api/conversations/${id}`);
       setConversationId(id);
-      setMessages(d.conversation.messages.map((m) => {
-        const media = /^\[\[(image|video):(.*?)\]\]/.exec(m.content);
-        if (media) {
-          const rest = m.content.slice(media[0].length).trim();
-          const isVideo = media[1] === 'video' || media[2].toLowerCase().includes('.mp4');
-          return {
-            role: m.role as Msg['role'],
-            content: rest,
-            ...(isVideo ? { videoUrl: media[2] } : { imageUrl: media[2] }),
-            note: rest || undefined,
-          };
-        }
-        return { role: m.role as Msg['role'], content: m.content };
-      }));
+      setWorkspaceId(d.conversation.workspaceId);
+      setMessages(d.conversation.messages.map(mapServerMsg));
     } catch (err) {
       toast(err instanceof Error ? err.message : 'Could not load conversation', 'error');
     }
   }
+
+  function pickWorkspace(next: string | null) {
+    setWorkspaceId(next);
+    if (conversationId) {
+      void api(`/api/conversations/${conversationId}`, { method: 'PATCH', body: JSON.stringify({ workspaceId: next }) }).catch(() => undefined);
+    }
+  }
+
+  // Renders outlive the browser connection: when the reopened chat's last
+  // message is still a pending-render placeholder, poll until the GPU result
+  // lands and swap it in live.
+  const pendingRender = conversationId !== null
+    && messages.length > 0
+    && messages[messages.length - 1].role === 'assistant'
+    && !messages[messages.length - 1].imageUrl
+    && !messages[messages.length - 1].videoUrl
+    && messages[messages.length - 1].content.startsWith('\u23f3 Rendering');
+  useEffect(() => {
+    if (!pendingRender || !conversationId) return;
+    const t = window.setTimeout(() => {
+      api<{ conversation: { id: string; messages: { role: string; content: string }[] } }>(`/api/conversations/${conversationId}`)
+        .then((d) => setMessages(d.conversation.messages.map(mapServerMsg)))
+        .catch(() => undefined);
+    }, 8000);
+    return () => window.clearTimeout(t);
+  }, [pendingRender, conversationId, messages]);
 
   async function removeConversation(id: string) {
     await api(`/api/conversations/${id}`, { method: 'DELETE' }).catch(() => undefined);
@@ -398,7 +432,7 @@ export function ChatClient() {
     let assistantText = '';
     try {
       await streamChat(
-        { model: modelSlug, messages: payload.filter((m) => m.role !== 'system'), conversationId },
+        { model: modelSlug, messages: payload.filter((m) => m.role !== 'system'), conversationId, workspaceId },
         (ev) => {
           const type = ev.type as string;
           if (type === 'meta' && typeof ev.conversationId === 'string') {
@@ -451,7 +485,7 @@ export function ChatClient() {
     abortRef.current = controller;
     try {
       await streamImage(
-        { model: modelSlug, prompt, conversationId },
+        { model: modelSlug, prompt, conversationId, workspaceId },
         (ev) => {
           const type = ev.type as string;
           if (type === 'meta' && typeof ev.conversationId === 'string') {
@@ -528,10 +562,31 @@ export function ChatClient() {
         <div className="flex h-full flex-col p-4 -mt-10 md:mt-0">
           <button
             className="btn-leaf mb-4 py-2 text-sm"
-            onClick={() => { if (streaming) cancelRun(); setConversationId(null); setMessages([]); setSidebarOpen(false); }}
+            onClick={() => { if (streaming) cancelRun(); setConversationId(null); setMessages([]); setWorkspaceId(null); setSidebarOpen(false); }}
           >
             ＋ New chat
           </button>
+          {workspaces.length > 0 && (
+            <div className="mb-3">
+              <label className="block text-[11px] font-medium uppercase tracking-wide text-body-soft">
+                Workspace
+                <select
+                  className="input mt-1 py-1.5 text-xs"
+                  value={workspaceId ?? ''}
+                  onChange={(e) => pickWorkspace(e.target.value || null)}
+                >
+                  <option value="">— none (general chat) —</option>
+                  {workspaces.map((w) => <option key={w.id} value={w.id}>{w.name}</option>)}
+                </select>
+              </label>
+              <a href="/workspaces" className="mt-1 inline-block text-[11px] font-medium text-leaf-deep hover:underline dark:text-leaf">🧠 Manage memory &amp; workspaces →</a>
+            </div>
+          )}
+          {workspaces.length === 0 && (
+            <a href="/workspaces" className="mb-3 block rounded-lg border border-dashed border-black/10 px-3 py-2 text-[11px] text-body-soft transition hover:border-leaf/40 dark:border-white/15">
+              🧠 Add memory &amp; workspaces — give the AI persistent context →
+            </a>
+          )}
           <div className="min-h-0 flex-1 space-y-1 overflow-y-auto">
             {conversations.length === 0 && (
               <p className="px-2 text-xs text-body-soft">No conversations yet.</p>

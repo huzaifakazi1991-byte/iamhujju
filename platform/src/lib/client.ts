@@ -59,7 +59,7 @@ export async function streamSSE(
 }
 
 export async function streamChat(
-  body: { model: string; messages: { role: string; content: string | StreamContentPart[] }[]; conversationId?: string | null },
+  body: { model: string; messages: { role: string; content: string | StreamContentPart[] }[]; conversationId?: string | null; workspaceId?: string | null },
   onEvent: (ev: Record<string, unknown>) => void,
   signal?: AbortSignal,
 ): Promise<void> {
@@ -67,7 +67,7 @@ export async function streamChat(
 }
 
 export async function streamImage(
-  body: { model: string; prompt: string; conversationId?: string | null },
+  body: { model: string; prompt: string; conversationId?: string | null; workspaceId?: string | null },
   onEvent: (ev: Record<string, unknown>) => void,
   signal?: AbortSignal,
 ): Promise<void> {

@@ -5,6 +5,7 @@ import { checkRateLimit } from '@/lib/rate-limit';
 import { decryptSecret } from '@/lib/crypto';
 import { adapterForProvider } from '@/lib/gateway/registry';
 import { PLATFORM_SYSTEM_PROMPT } from '@/lib/gateway/system';
+import { buildContextBlock, withContext } from '@/lib/context';
 import { GatewayError, messageText, type ChatMessage } from '@/lib/gateway/types';
 
 type PlanRow = {
@@ -244,6 +245,7 @@ type ChatRunOpts = {
   modelSlug: string;
   messages: ChatMessage[];
   conversationId?: string | null;
+  workspaceId?: string | null;
   persist?: boolean;
   maxTokens?: number;
   temperature?: number;
@@ -280,20 +282,41 @@ async function attemptChat(
   const sse = (obj: unknown) => encoder.encode(`data: ${JSON.stringify(obj)}\n\n`);
 
   let conversationId = conversationIdIn;
+  let workspaceId: string | null = opts.workspaceId ?? null;
   if (persist) {
     if (conversationId) {
       const existing = await prisma.conversation.findFirst({ where: { id: conversationId, userId: opts.userId } });
       if (!existing) conversationId = null;
+      else workspaceId = existing.workspaceId;
     }
     if (!conversationId) {
       const firstUser = opts.messages.find((m) => m.role === 'user');
       const title = firstUser ? messageText(firstUser.content).slice(0, 80) : 'New chat';
+      // New chats bind to a workspace only if the id belongs to this user.
+      if (workspaceId) {
+        const ws = await prisma.workspace.findFirst({ where: { id: workspaceId, userId: opts.userId }, select: { id: true } });
+        if (!ws) workspaceId = null;
+      }
       const conv = await prisma.conversation.create({
-        data: { userId: opts.userId, modelId: model.id, title },
+        data: { userId: opts.userId, modelId: model.id, title, workspaceId },
       });
       conversationId = conv.id;
     }
   }
+
+  // — Ecosystem context: workspace instructions + persistent user memories —
+  const [workspace, memories] = await Promise.all([
+    workspaceId
+      ? prisma.workspace.findFirst({ where: { id: workspaceId, userId: opts.userId }, select: { name: true, instructions: true } })
+      : Promise.resolve(null),
+    prisma.userMemory.findMany({
+      where: { userId: opts.userId },
+      orderBy: [{ pinned: 'desc' }, { updatedAt: 'desc' }],
+      take: 20,
+      select: { content: true },
+    }).catch(() => []),
+  ]);
+  const contextBlock = buildContextBlock(workspace, memories.map((m) => m.content));
 
   let assistantMessageId: string | null = null;
   if (persist) {
@@ -329,7 +352,7 @@ async function attemptChat(
 
       const wireMessages: ChatMessage[] = opts.messages.some((m) => m.role === 'system')
         ? opts.messages
-        : [{ role: 'system', content: PLATFORM_SYSTEM_PROMPT }, ...opts.messages];
+        : [withContext(PLATFORM_SYSTEM_PROMPT, contextBlock), ...opts.messages];
 
       if (!closed) controller.enqueue(sse({ type: 'meta', conversationId, model: model.slug, usageRecordId }));
       try {
