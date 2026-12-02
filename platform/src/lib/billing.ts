@@ -1,6 +1,6 @@
 import { prisma } from '@/lib/db';
 import { fail, ok } from '@/lib/api';
-import { creditTokens } from '@/lib/gateway/run';
+import { creditTokensInTx } from '@/lib/gateway/run';
 import { sendMail } from '@/lib/mail';
 import { findTopupPack } from '@/lib/topup';
 
@@ -63,10 +63,13 @@ async function applyUpgrade(opts: {
         currentPeriodEnd: periodEnd,
       },
     });
+    // Phase 0.4: payment, entitlement and token credit are now ONE atomic
+    // transaction — a payment can never be recorded as succeeded without its
+    // tokens being credited (and vice versa).
+    await creditTokensInTx(tx, userId, tokens, 'purchase', payment.id);
     return payment;
   });
 
-  await creditTokens(userId, tokens, 'purchase', payment.id);
   await sendMail({
     to: (await prisma.user.findUnique({ where: { id: userId }, select: { email: true } }))?.email ?? '',
     subject: `Receipt — ${plan.name} plan`,
@@ -88,19 +91,23 @@ async function applyTopup(opts: { userId: string; packId: string; orderId: strin
   const already = await prisma.payment.findUnique({ where: { razorpayPaymentId: paymentId } });
   if (already) return ok({ ok: true, alreadyProcessed: true });
 
-  const payment = await prisma.payment.create({
-    data: {
-      userId,
-      amount: pack.inrPaise,
-      currency: 'inr',
-      status: 'succeeded',
-      stripePaymentId: `razorpay_${paymentId}`,
-      razorpayOrderId: orderId,
-      razorpayPaymentId: paymentId,
-      tokensGranted: pack.tokens,
-    },
+  // Phase 0.4: payment record + token credit are now ONE atomic transaction.
+  const payment = await prisma.$transaction(async (tx) => {
+    const payment = await tx.payment.create({
+      data: {
+        userId,
+        amount: pack.inrPaise,
+        currency: 'inr',
+        status: 'succeeded',
+        stripePaymentId: `razorpay_${paymentId}`,
+        razorpayOrderId: orderId,
+        razorpayPaymentId: paymentId,
+        tokensGranted: pack.tokens,
+      },
+    });
+    await creditTokensInTx(tx, userId, pack.tokens, 'purchase', payment.id);
+    return payment;
   });
-  await creditTokens(userId, pack.tokens, 'purchase', payment.id);
   await sendMail({
     to: (await prisma.user.findUnique({ where: { id: userId }, select: { email: true } }))?.email ?? '',
     subject: `Receipt — ${pack.name} token pack`,

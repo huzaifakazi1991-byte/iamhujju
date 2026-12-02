@@ -1,7 +1,9 @@
 import { prisma } from '@/lib/db';
-import { preflight, settle, resolvePlan } from '@/lib/gateway/run';
+import { preflight, settle, releaseRenderReservation, resolvePlan } from '@/lib/gateway/run';
 import { adapterForProvider } from '@/lib/gateway/registry';
 import { decryptSecret } from '@/lib/crypto';
+import { getJobStatus, cancelJob } from '@/lib/gateway/runpod-serverless';
+import { casGuard, parseStorageKey } from '@/lib/gateway/render-states';
 import { GatewayError, type ImageKind } from '@/lib/gateway/types';
 import { nowUtcDayStart } from '@/lib/tokens';
 
@@ -12,6 +14,12 @@ import { FLAT_COST, RENDER_PENDING_TEXT, renderCostTokens, videoCapError } from 
 // (e.g. IMAGE_TIMEOUT_MS=600000) when a provider needs a longer first render.
 const IMAGE_TIMEOUT_MS = parseTimeout('IMAGE_TIMEOUT_MS', 120_000);
 const VIDEO_TIMEOUT_MS = parseTimeout('VIDEO_TIMEOUT_MS', 1_200_000);
+
+// Provider statuses definitively rejecting a submission (job was NOT accepted).
+const SUBMIT_REJECTED_STATUSES = new Set([400, 401, 403, 404, 429]);
+// How long a cancel_requested job is polled in-process for a definitive provider outcome.
+const CANCEL_POLL_INTERVAL_MS = 5_000;
+const CANCEL_POLL_MAX_MS = 25 * 60_000;
 
 function parseTimeout(name: string, fallback: number): number {
   const raw = Number(process.env[name]);
@@ -44,8 +52,49 @@ async function assertVideoRenderCap(userId: string, isAdmin: boolean): Promise<v
   if (violation) throw new GatewayError(429, violation);
 }
 
-function imageContent(url: string, note: string | null, kind: ImageKind): string {
+export function imageContent(url: string, note: string | null, kind: ImageKind): string {
   return `[[${kind}:${url}]]${note ? `\n\n${note}` : ''}`;
+}
+
+
+/** CAS a RenderJob into the next state; returns false when another actor won the transition. */
+async function casRenderJob(id: string, to: string, extra?: { providerJobId?: string; errorReason?: string }): Promise<boolean> {
+  const from = casGuard(to as never);
+  if (!from) return false;
+  const claim = await prisma.renderJob.updateMany({
+    where: { id, status: { in: [...from] } },
+    data: {
+      status: to,
+      ...(extra?.providerJobId ? { providerJobId: extra.providerJobId } : {}),
+      ...(extra?.errorReason !== undefined ? { errorReason: extra.errorReason } : {}),
+    },
+  });
+  return claim.count === 1;
+}
+
+/**
+ * Phase 0.4: in-process follow-up for a cancel_requested job. The provider may
+ * honour the cancel (CANCELLED/FAILED/TIMED_OUT → reservation released) or
+ * complete anyway (COMPLETED → completed_late — no delivery, no charge; owner
+ * policy pending). Every failure just stops this loop: the boot sweeper owns
+ * the job from there.
+ */
+async function pollCancelledJob(renderJobId: string, providerJobId: string, baseUrl: string | null, credential: string | null): Promise<void> {
+  const deadline = Date.now() + CANCEL_POLL_MAX_MS;
+  while (Date.now() < deadline) {
+    await new Promise((r) => setTimeout(r, CANCEL_POLL_INTERVAL_MS));
+    const job = await prisma.renderJob.findUnique({ where: { id: renderJobId } }).catch(() => null);
+    if (!job || job.status !== 'cancel_requested') return;
+    const status = await getJobStatus(baseUrl, credential, providerJobId);
+    if (status.state === 'COMPLETED') {
+      await casRenderJob(renderJobId, 'completed_late', { errorReason: 'late_completion: provider completed after cancel_requested — policy pending' });
+      return;
+    }
+    if (status.state === 'CANCELLED' || status.state === 'FAILED' || status.state === 'TIMED_OUT') {
+      await releaseRenderReservation(job.userId, renderJobId, `provider_${status.state.toLowerCase()}_after_cancel`, 'aborted');
+      return;
+    }
+  }
 }
 
 export async function executeImageRun(opts: {
@@ -60,7 +109,11 @@ export async function executeImageRun(opts: {
 }): Promise<ReadableStream<Uint8Array>> {
   const messages = [{ role: 'user' as const, content: opts.prompt }];
 
-  const check = await preflight({ userId: opts.userId, isAdmin: opts.isAdmin, modelSlug: opts.modelSlug, messages });
+  // Render mode: preflight computes the FULL maximum charge (prompt + 128 +
+  // flat fee) and returns it without reserving — the reservation happens in
+  // the same transaction as the RenderJob insert below, so a crash can never
+  // strand a reservation without a durable owning record.
+  const check = await preflight({ userId: opts.userId, isAdmin: opts.isAdmin, modelSlug: opts.modelSlug, messages, render: true });
   const model = await prisma.model.findUnique({
     where: { slug: opts.modelSlug },
     include: { Provider: { select: { name: true, kind: true, encryptedKey: true, baseUrl: true, enabled: true } } },
@@ -97,9 +150,33 @@ export async function executeImageRun(opts: {
   // the browser request, so a returning user sees this instead of a blank bubble.
   const assistantMsg = await prisma.message.create({ data: { conversationId, role: 'assistant', content: RENDER_PENDING_TEXT } });
 
+  const renderJobId = `ur_${Date.now()}_${Math.random().toString(36).slice(2, 8)}`;
+  const reservationAmount = Number(check.reserve);
+  // Reservation + durable job row: ONE transaction, BEFORE any provider call.
+  const reserved = await prisma.$transaction(async (tx) => {
+    const claim = await tx.tokenBalance.updateMany({
+      where: { userId: opts.userId, available: { gte: reservationAmount } },
+      data: { available: { decrement: reservationAmount }, reserved: { increment: reservationAmount } },
+    });
+    if (claim.count === 0) return false;
+    await tx.renderJob.create({
+      data: {
+        id: renderJobId,
+        userId: opts.userId,
+        messageId: assistantMsg.id,
+        modelSlug: model.slug,
+        capability: kind,
+        reservationAmount,
+        promptTokens: check.promptTokens,
+        status: 'prepared',
+      },
+    });
+    return true;
+  });
+  if (!reserved) throw new GatewayError(402, 'Your token balance changed while reserving. Please retry.');
+
   const credential = model.Provider.encryptedKey ? decryptSecret(model.Provider.encryptedKey) : null;
   const adapter = adapterForProvider(model.Provider.kind || model.Provider.name);
-  const usageRecordId = `ur_${Date.now()}_${Math.random().toString(36).slice(2, 8)}`;
   const startedAt = Date.now();
 
   return new ReadableStream<Uint8Array>({
@@ -108,25 +185,43 @@ export async function executeImageRun(opts: {
       const internal = new AbortController();
       // Deliberately NOT tied to opts.signal (the browser request): switching
       // chats or navigating the site must never cancel GPU work. The render
-      // only dies via its own timeout — the result is persisted either way.
+      // only dies via its own timeout — the outcome is persisted either way.
       let timedOut = false;
       const timer = setTimeout(() => { timedOut = true; internal.abort(); }, kind === 'video' ? VIDEO_TIMEOUT_MS : IMAGE_TIMEOUT_MS);
 
-      if (!closed) controller.enqueue(sse({ type: 'meta', conversationId, model: model.slug, usageRecordId, capability: kind }));
+      if (!closed) controller.enqueue(sse({ type: 'meta', conversationId, model: model.slug, usageRecordId: renderJobId, capability: kind }));
 
       let status: 'completed' | 'aborted' | 'error' = 'completed';
       let url: string | null = null;
       let note: string | null = null;
       let errorMessage: string | null = null;
+      let submittedJobId: string | null = null;
+      let submitError: unknown = null;
+
+      // Claim submitting BEFORE the provider call.
+      const submitClaimed = await casRenderJob(renderJobId, 'submitting');
 
       try {
-        if (!adapter.generateImage) {
+        if (!submitClaimed) {
+          status = 'error';
+          errorMessage = 'This render is already being reconciled by the platform. Please check back shortly.';
+        } else if (!adapter.generateImage) {
           status = 'error';
           errorMessage = `"${model.Provider.name}" has no image engine connected. Add an image-capable provider key in Admin \u2192 Providers, or use the built-in Mock Image model.`;
           controller.enqueue(sse({ type: 'error', message: errorMessage }));
         } else {
           const result = await adapter.generateImage(
-            { model: model.slug, prompt: opts.prompt, kind, baseUrl: model.Provider.baseUrl },
+            {
+              model: model.slug, prompt: opts.prompt, kind, baseUrl: model.Provider.baseUrl,
+              onSubmitted: (jobId) => {
+                submittedJobId = jobId;
+                // Persist providerJobId and the accepted transition in ONE statement.
+                void prisma.renderJob.updateMany({
+                  where: { id: renderJobId, status: 'submitting' },
+                  data: { status: 'accepted', providerJobId: jobId },
+                }).catch(() => undefined);
+              },
+            },
             credential,
             internal.signal,
           );
@@ -134,6 +229,7 @@ export async function executeImageRun(opts: {
           note = result.note ?? null;
         }
       } catch (err) {
+        submitError = err;
         if (timedOut) {
           status = 'aborted';
           errorMessage = 'Render timed out — the GPU took longer than the allowed window.';
@@ -150,39 +246,77 @@ export async function executeImageRun(opts: {
       const latencyMs = Date.now() - startedAt;
 
       if (status === 'completed' && url) {
+        // Provider COMPLETED → persist the durable storage URL BEFORE settle,
+        // then settle exactly-once (CAS), then deliver the message.
         try {
+          await casRenderJob(renderJobId, 'completed');
+          await prisma.renderJob.update({
+            where: { id: renderJobId },
+            data: { resultUrl: url, storageKey: parseStorageKey(url) },
+          });
+          await settle({
+            userId: opts.userId,
+            check,
+            outcome: { status, promptTokens: check.promptTokens, completionTokens, outputChars: url.length },
+            usageRecordId: renderJobId,
+            modelId: model.id,
+            messageId: assistantMsg.id,
+            latencyMs,
+            renderJobId,
+            resultUrl: url,
+          });
           await prisma.message.update({ where: { id: assistantMsg.id }, data: { content: imageContent(url, note, kind), tokensOut: completionTokens } });
+          await prisma.renderJob.update({ where: { id: renderJobId }, data: { messageDelivered: true } }).catch(() => undefined);
           await prisma.conversation.update({ where: { id: conversationId }, data: { updatedAt: new Date() } });
         } catch (err) {
-          console.error('[image] persistence skipped', err);
+          console.error('[image] delivery pipeline incomplete — sweeper will resume', err);
+          if (!closed) controller.enqueue(sse({ type: 'image', url, note, prompt: opts.prompt, kind }));
         }
-      } else if (status !== 'completed') {
+      } else if (submittedJobId && timedOut) {
+        // GPU accepted the job but the platform gave up waiting: record
+        // cancel_requested, best-effort /cancel, and let the sweeper resolve.
         try {
-          const text = status === 'aborted'
-            ? 'Render timed out — the GPU took longer than the allowed window. You were not charged for the render.'
-            : `Render failed: ${errorMessage ?? 'unknown error'}`;
-          await prisma.message.update({ where: { id: assistantMsg.id }, data: { content: text } });
-          await prisma.conversation.update({ where: { id: conversationId }, data: { updatedAt: new Date() } });
+          await casRenderJob(renderJobId, 'cancel_requested', { errorReason: 'platform_timeout' });
+          void cancelJob(model.Provider.baseUrl, credential, submittedJobId).then(() => {
+            void pollCancelledJob(renderJobId, submittedJobId!, model.Provider.baseUrl, credential).catch(() => undefined);
+          });
+          const text = 'Render timed out — the GPU took longer than the allowed window. You have not been charged; the render is being reconciled.';
+          await prisma.message.update({ where: { id: assistantMsg.id }, data: { content: text } }).catch(() => undefined);
         } catch (err) {
-          console.error('[image] error persistence skipped', err);
+          console.error('[image] cancel_requested bookkeeping failed', err);
         }
-      }
-
-      try {
-        await settle({
-          userId: opts.userId,
-          check,
-          // Failed/aborted renders are fully refunded: nothing is billed
-          // (the flat render fee was never charged, and even the tiny prompt
-          // estimate is returned). "You were not charged" is exact.
-          outcome: { status, promptTokens: status === 'completed' ? check.promptTokens : 0, completionTokens, outputChars: url?.length ?? 0 },
-          usageRecordId,
-          modelId: model.id,
-          messageId: assistantMsg.id,
-          latencyMs,
-        });
-      } catch (err) {
-        console.error('[image] settle failed', err);
+      } else if (submittedJobId) {
+        // Provider reported a definitive failure for an accepted job.
+        try {
+          await casRenderJob(renderJobId, 'failed_provider', { errorReason: errorMessage ?? 'provider_failed' });
+          await releaseRenderReservation(opts.userId, renderJobId, `provider_failed: ${errorMessage ?? 'unknown'}`, 'error');
+          const text = `Render failed: ${errorMessage ?? 'unknown error'} You were not charged for the render.`;
+          await prisma.message.update({ where: { id: assistantMsg.id }, data: { content: text } });
+          await prisma.conversation.update({ where: { id: conversationId }, data: { updatedAt: new Date() } }).catch(() => undefined);
+        } catch (err) {
+          console.error('[image] failure bookkeeping failed', err);
+        }
+      } else if (status === 'error' && !submitClaimed) {
+        // Nothing to reconcile (job already owned elsewhere).
+      } else if (status === 'error' || status === 'aborted') {
+        // Submission-phase ambiguity: the request may or may not have been
+        // accepted. NEVER blind-resubmit; NEVER auto-refund by age. Record
+        // submission_unknown and let the sweeper escalate to needs_review.
+        const definitive = submitError instanceof GatewayError && SUBMIT_REJECTED_STATUSES.has(submitError.status);
+        try {
+          if (definitive) {
+            await casRenderJob(renderJobId, 'failed_provider', { errorReason: `submit_rejected: ${errorMessage ?? 'provider rejected'}` });
+            await releaseRenderReservation(opts.userId, renderJobId, `submit_rejected: ${errorMessage ?? 'provider rejected'}`, 'error');
+          } else {
+            await casRenderJob(renderJobId, 'submission_unknown', { errorReason: `submission_outcome_unobserved: ${errorMessage ?? 'response lost'}` });
+          }
+          const text = definitive
+            ? `Render failed: ${errorMessage ?? 'the provider rejected the request.'} You were not charged for the render.`
+            : 'Render submission is being reconciled — the platform lost the provider response. You have not been charged; check back shortly.';
+          await prisma.message.update({ where: { id: assistantMsg.id }, data: { content: text } }).catch(() => undefined);
+        } catch (err) {
+          console.error('[image] submission ambiguity bookkeeping failed', err);
+        }
       }
 
       const bal = await prisma.tokenBalance.findUnique({ where: { userId: opts.userId } }).catch(() => null);
@@ -198,11 +332,12 @@ export async function executeImageRun(opts: {
             usage: { promptTokens: check.promptTokens, completionTokens },
             balance: bal ? Number(bal.available) : null,
             conversationId,
+            renderJobId,
           }));
           controller.close();
         }
       } catch { /* client went away */ }
     },
-    cancel() { /* settle already runs in start() */ },
+    cancel() { /* the pipeline above always drives the job to a durable state */ },
   });
 }

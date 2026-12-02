@@ -25,18 +25,35 @@ export async function POST(req: Request) {
     return fail(400, 'Invalid webhook payload.');
   }
   const eventId = req.headers.get('x-razorpay-event-id') ?? `${event.event}:${event.payload?.payment?.entity?.payment_id ?? ''}`;
+  // Phase 0.4: the event row is created with processedAt NULL and only marked
+  // processed AFTER the business operation durably completes. A replay of an
+  // unprocessed event re-runs the operation (idempotent via the Payment
+  // unique constraint) instead of being dropped as "already seen" — this is
+  // the recovery path when crediting previously failed mid-webhook.
   const already = await prisma.webhookEvent.findUnique({ where: { id: eventId } });
-  if (already) return ok({ ok: true, replay: true });
-  await prisma.webhookEvent.create({ data: { id: eventId, type: event.event } }).catch(() => undefined);
+  if (already && already.processedAt) return ok({ ok: true, replay: true });
+  if (!already) {
+    await prisma.webhookEvent.create({ data: { id: eventId, type: event.event, processedAt: null } }).catch(() => undefined);
+  }
+
+  const markProcessed = async () => {
+    await prisma.webhookEvent.updateMany({ where: { id: eventId, processedAt: null }, data: { processedAt: new Date() } }).catch(() => undefined);
+  };
 
   if (event.event === 'payment.captured') {
     const payment = event.payload?.payment?.entity;
     if (!payment?.order_id || !payment.id) return ok({ ok: true, skipped: 'missing payment reference' });
     try {
       const order = await fetchOrder(payment.order_id);
-      return await completeFromWebhook(order.notes ?? {}, payment.order_id, payment.id, order.amount);
-    } catch {
-      return ok({ ok: true, skipped: 'order lookup failed' });
+      const result = await completeFromWebhook(order.notes ?? {}, payment.order_id, payment.id, order.amount);
+      await markProcessed();
+      return result;
+    } catch (err) {
+      // Do NOT swallow: return 5xx so Razorpay retries and the unprocessed
+      // event row lets the retry (or the client verify call) complete the
+      // credit. Previously this returned 200 and the payment was lost.
+      console.error('[razorpay-webhook] payment.captured processing failed — leaving event unprocessed for retry', err);
+      return fail(500, 'Payment captured but crediting failed; the event will be retried.');
     }
   }
 
@@ -47,7 +64,9 @@ export async function POST(req: Request) {
   if (event.event === 'refund.processed') {
     const refund = event.payload?.refund?.entity;
     if (!refund?.payment_id) return ok({ ok: true, skipped: 'missing refund payment reference' });
-    return await refundFromWebhook(refund.payment_id);
+    const result = await refundFromWebhook(refund.payment_id);
+    await markProcessed();
+    return result;
   }
 
   // Defensive: in case Razorpay ever emits a payment-level refund event.
