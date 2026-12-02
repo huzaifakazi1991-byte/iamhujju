@@ -26,6 +26,10 @@ class ReservationLostError extends Error {
   constructor() { super('render_reservation_lost'); }
 }
 
+function isP2002(err: unknown): boolean {
+  return typeof err === 'object' && err !== null && (err as { code?: string }).code === 'P2002';
+}
+
 function parseTimeout(name: string, fallback: number): number {
   const raw = Number(process.env[name]);
   return Number.isFinite(raw) && raw > 0 ? raw : fallback;
@@ -219,8 +223,9 @@ export async function executeImageRun(opts: {
   // §4 Request idempotency: an optional clientRequestId is scoped to the
   // authenticated user and bound to a canonical payload fingerprint. A repeat
   // of the SAME request re-uses the existing render (no new reservation, no
-  // new provider job); the SAME key with a DIFFERENT payload is rejected.
-  // Checked BEFORE preflight so a repeat never trips balance/rate policy.
+  // new provider job); the SAME key with a DIFFERENT payload is rejected;
+  // a key owned by ANOTHER user is never replayed and leaks nothing (generic
+  // 409). Checked BEFORE preflight so a repeat never trips balance/rate policy.
   let requestFingerprint: string | null = null;
   if (opts.clientRequestId) {
     requestFingerprint = requestFingerprintOf({ userId: opts.userId, modelSlug: model.slug, prompt: opts.prompt, kind });
@@ -229,6 +234,9 @@ export async function executeImageRun(opts: {
       include: { Message: { select: { conversationId: true } } },
     });
     if (existing) {
+      if (existing.userId !== opts.userId) {
+        throw new GatewayError(409, 'This render id is already in use. Send a new clientRequestId.');
+      }
       if (existing.requestFingerprint !== requestFingerprint) {
         throw new GatewayError(409, 'This render id was already used with a different request. Send a new clientRequestId.');
       }
@@ -265,24 +273,42 @@ export async function executeImageRun(opts: {
   // + durable job row — ALL in ONE transaction, BEFORE any provider call. A
   // lost reservation race rolls back EVERYTHING, so a 402 can no longer leave
   // orphaned pending messages or a dangling conversation.
-  const created = await reserveRenderTransaction({
-    userId: opts.userId,
-    modelId: model.id,
-    modelSlug: model.slug,
-    capability: kind,
-    prompt: opts.prompt,
-    promptTokens: check.promptTokens,
-    reservationAmount,
-    conversationId,
-    workspaceId,
-    renderJobId,
-    requestFingerprint,
-  }).catch((err) => {
+  // §4: two concurrent identical requests both pass the pre-check; the loser
+  // hits the RenderJob PK (P2002) and its transaction rolls back atomically —
+  // no reservation is stranded. It then re-reads the winning job and replays
+  // it ONLY for the same user with the identical payload fingerprint;
+  // anything else is a key collision → 409.
+  let created: { conversationId: string; userMessageId: string; assistantMessageId: string };
+  try {
+    created = await reserveRenderTransaction({
+      userId: opts.userId,
+      modelId: model.id,
+      modelSlug: model.slug,
+      capability: kind,
+      prompt: opts.prompt,
+      promptTokens: check.promptTokens,
+      reservationAmount,
+      conversationId,
+      workspaceId,
+      renderJobId,
+      requestFingerprint,
+    });
+  } catch (err) {
     if (err instanceof ReservationLostError) {
       throw new GatewayError(402, 'Your token balance changed while reserving. Please retry.');
     }
+    if (isP2002(err) && opts.clientRequestId) {
+      const winner = await prisma.renderJob.findUnique({
+        where: { id: opts.clientRequestId },
+        include: { Message: { select: { conversationId: true } } },
+      });
+      if (winner && winner.userId === opts.userId && winner.requestFingerprint === requestFingerprint) {
+        return replayExistingRenderStream(winner);
+      }
+      throw new GatewayError(409, 'This render id was just claimed by another request. Send a new clientRequestId.');
+    }
     throw err;
-  });
+  }
   conversationId = created.conversationId;
   const assistantMsgId = created.assistantMessageId;
 
