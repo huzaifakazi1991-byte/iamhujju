@@ -73,7 +73,12 @@ export async function POST(req: Request) {
   if (event.event === 'payment.refunded') {
     const payment = event.payload?.payment?.entity;
     if (!payment?.id) return ok({ ok: true, skipped: 'missing payment reference' });
-    return await refundFromWebhook(payment.id);
+    // Defect G: the refund business operation must complete before the event
+    // is marked processed — a replay then re-runs the idempotent clawback
+    // instead of being dropped while the clawback never happened.
+    const result = await refundFromWebhook(payment.id);
+    await markProcessed();
+    return result;
   }
   return ok({ ok: true, ignored: event.event });
 }

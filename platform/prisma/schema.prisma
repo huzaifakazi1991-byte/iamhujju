@@ -206,11 +206,13 @@ model RenderJob {
   modelSlug         String
   capability        String                   // image | video
   providerJobId     String?   @unique        // RunPod job id; written in the same UPDATE as status→accepted
-  reservationAmount Int                      // R = prompt + 128 + flat fee, fully reserved atomically
+  reservationAmount Int                      // R = prompt + flat fee (full max charge), reserved atomically
   promptTokens      Int                      // prompt estimate at reserve time (sweeper settlements reuse it)
   status            String                   // see lib/gateway/render-states.ts
   resultUrl         String?                  // durable storage URL (Supabase), persisted BEFORE settle
   storageKey        String?                  // storage object key when the URL is parseable
+  note              String?                  // provider result note, preserved for message repair
+  requestFingerprint String?                 // sha256(userId|modelSlug|kind|prompt) bound to a clientRequestId (§4)
   messageDelivered  Boolean   @default(false)
   errorReason       String?
   settledAt         DateTime?

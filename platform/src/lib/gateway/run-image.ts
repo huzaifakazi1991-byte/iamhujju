@@ -3,7 +3,7 @@ import { preflight, settle, releaseRenderReservation, resolvePlan } from '@/lib/
 import { adapterForProvider } from '@/lib/gateway/registry';
 import { decryptSecret } from '@/lib/crypto';
 import { getJobStatus, cancelJob } from '@/lib/gateway/runpod-serverless';
-import { casGuard, parseStorageKey } from '@/lib/gateway/render-states';
+import { casGuard, parseStorageKey, requestFingerprintOf } from '@/lib/gateway/render-states';
 import { GatewayError, type ImageKind } from '@/lib/gateway/types';
 import { nowUtcDayStart } from '@/lib/tokens';
 
@@ -20,6 +20,11 @@ const SUBMIT_REJECTED_STATUSES = new Set([400, 401, 403, 404, 429]);
 // How long a cancel_requested job is polled in-process for a definitive provider outcome.
 const CANCEL_POLL_INTERVAL_MS = 5_000;
 const CANCEL_POLL_MAX_MS = 25 * 60_000;
+
+/** Thrown INSIDE the reservation transaction so everything rolls back together (defect E). */
+class ReservationLostError extends Error {
+  constructor() { super('render_reservation_lost'); }
+}
 
 function parseTimeout(name: string, fallback: number): number {
   const raw = Number(process.env[name]);
@@ -54,6 +59,41 @@ async function assertVideoRenderCap(userId: string, isAdmin: boolean): Promise<v
 
 export function imageContent(url: string, note: string | null, kind: ImageKind): string {
   return `[[${kind}:${url}]]${note ? `\n\n${note}` : ''}`;
+}
+
+/**
+ * §4 — replay an existing render for a repeated identical clientRequestId.
+ * No new reservation, no new provider job. If the render already completed,
+ * the durable URL is re-delivered; an in-flight render reports the duplicate
+ * without claiming a fresh outcome (the sweeper owns its completion).
+ */
+function replayExistingRenderStream(job: {
+  id: string;
+  modelSlug: string;
+  capability: string;
+  resultUrl: string | null;
+  note: string | null;
+  messageDelivered: boolean;
+  status: string;
+  Message?: { conversationId: string } | null;
+}): ReadableStream<Uint8Array> {
+  const encoder = new TextEncoder();
+  const kind: ImageKind = job.capability === 'video' ? 'video' : 'image';
+  const conversationId = job.Message?.conversationId ?? null;
+  return new ReadableStream<Uint8Array>({
+    start(controller) {
+      const sse = (obj: unknown) => encoder.encode(`data: ${JSON.stringify(obj)}\n\n`);
+      controller.enqueue(sse({ type: 'meta', conversationId, model: job.modelSlug, usageRecordId: job.id, capability: kind, duplicate: true }));
+      if (job.resultUrl) {
+        controller.enqueue(sse({ type: 'image', url: job.resultUrl, note: job.note, kind }));
+        controller.enqueue(sse({ type: 'done', status: 'completed', usage: null, balance: null, conversationId, renderJobId: job.id }));
+      } else {
+        controller.enqueue(sse({ type: 'error', message: 'This render is already in progress — the original request is still being processed. No new render was started.' }));
+        controller.enqueue(sse({ type: 'done', status: 'error', error: 'duplicate_request_in_progress', usage: null, balance: null, conversationId, renderJobId: job.id }));
+      }
+      controller.close();
+    },
+  });
 }
 
 
@@ -97,6 +137,62 @@ async function pollCancelledJob(renderJobId: string, providerJobId: string, base
   }
 }
 
+/**
+ * Defect E — the reservation, conversation, user message, pending placeholder
+ * message and durable RenderJob row are created in ONE transaction. A lost
+ * reservation race throws ReservationLostError, rolling back EVERYTHING — a
+ * 402 can never leave orphaned pending messages or a dangling conversation.
+ */
+export async function reserveRenderTransaction(opts: {
+  userId: string;
+  modelId: string;
+  modelSlug: string;
+  capability: ImageKind;
+  prompt: string;
+  promptTokens: number;
+  reservationAmount: number;
+  conversationId: string | null;
+  workspaceId: string | null;
+  renderJobId: string;
+  requestFingerprint: string | null;
+}): Promise<{ conversationId: string; userMessageId: string; assistantMessageId: string }> {
+  return prisma.$transaction(async (tx) => {
+    const claim = await tx.tokenBalance.updateMany({
+      where: { userId: opts.userId, available: { gte: opts.reservationAmount } },
+      data: { available: { decrement: opts.reservationAmount }, reserved: { increment: opts.reservationAmount } },
+    });
+    if (claim.count === 0) throw new ReservationLostError();
+
+    let convId = opts.conversationId;
+    if (convId) {
+      const owned = await tx.conversation.findFirst({ where: { id: convId, userId: opts.userId }, select: { id: true } });
+      if (!owned) convId = null;
+    }
+    if (!convId) {
+      const conv = await tx.conversation.create({ data: { userId: opts.userId, modelId: opts.modelId, title: opts.prompt.slice(0, 80), workspaceId: opts.workspaceId } });
+      convId = conv.id;
+    }
+    const userMsg = await tx.message.create({ data: { conversationId: convId, role: 'user', content: opts.prompt, tokensIn: opts.promptTokens } });
+    // The placeholder doubles as the cross-navigation marker: renders outlive
+    // the browser request, so a returning user sees this instead of a blank bubble.
+    const assistantMsg = await tx.message.create({ data: { conversationId: convId, role: 'assistant', content: RENDER_PENDING_TEXT } });
+    await tx.renderJob.create({
+      data: {
+        id: opts.renderJobId,
+        userId: opts.userId,
+        messageId: assistantMsg.id,
+        modelSlug: opts.modelSlug,
+        capability: opts.capability,
+        reservationAmount: opts.reservationAmount,
+        promptTokens: opts.promptTokens,
+        status: 'prepared',
+        requestFingerprint: opts.requestFingerprint,
+      },
+    });
+    return { conversationId: convId, userMessageId: userMsg.id, assistantMessageId: assistantMsg.id };
+  });
+}
+
 export async function executeImageRun(opts: {
   userId: string;
   isAdmin: boolean;
@@ -105,15 +201,11 @@ export async function executeImageRun(opts: {
   kind: ImageKind;
   conversationId?: string | null;
   workspaceId?: string | null;
+  clientRequestId?: string | null;
   signal: AbortSignal;
 }): Promise<ReadableStream<Uint8Array>> {
   const messages = [{ role: 'user' as const, content: opts.prompt }];
 
-  // Render mode: preflight computes the FULL maximum charge (prompt + 128 +
-  // flat fee) and returns it without reserving — the reservation happens in
-  // the same transaction as the RenderJob insert below, so a crash can never
-  // strand a reservation without a durable owning record.
-  const check = await preflight({ userId: opts.userId, isAdmin: opts.isAdmin, modelSlug: opts.modelSlug, messages, render: true });
   const model = await prisma.model.findUnique({
     where: { slug: opts.modelSlug },
     include: { Provider: { select: { name: true, kind: true, encryptedKey: true, baseUrl: true, enabled: true } } },
@@ -123,6 +215,33 @@ export async function executeImageRun(opts: {
     throw new GatewayError(400, `"${opts.modelSlug}" is a chat model. Switch to Chat mode to use it.`);
   }
   const kind: ImageKind = model.capability === 'video' ? 'video' : 'image';
+
+  // §4 Request idempotency: an optional clientRequestId is scoped to the
+  // authenticated user and bound to a canonical payload fingerprint. A repeat
+  // of the SAME request re-uses the existing render (no new reservation, no
+  // new provider job); the SAME key with a DIFFERENT payload is rejected.
+  // Checked BEFORE preflight so a repeat never trips balance/rate policy.
+  let requestFingerprint: string | null = null;
+  if (opts.clientRequestId) {
+    requestFingerprint = requestFingerprintOf({ userId: opts.userId, modelSlug: model.slug, prompt: opts.prompt, kind });
+    const existing = await prisma.renderJob.findUnique({
+      where: { id: opts.clientRequestId },
+      include: { Message: { select: { conversationId: true } } },
+    });
+    if (existing) {
+      if (existing.requestFingerprint !== requestFingerprint) {
+        throw new GatewayError(409, 'This render id was already used with a different request. Send a new clientRequestId.');
+      }
+      return replayExistingRenderStream(existing);
+    }
+  }
+
+  // Render mode: preflight computes the FULL maximum charge (the exact
+  // flat-fee charge: prompt + flat fee) and returns it without reserving —
+  // the reservation happens in the same transaction as the conversation,
+  // messages and RenderJob insert below, so a crash or a lost reservation
+  // race can never strand tokens or leave orphaned pending messages behind.
+  const check = await preflight({ userId: opts.userId, isAdmin: opts.isAdmin, modelSlug: opts.modelSlug, messages, render: true });
   await assertVideoRenderCap(opts.userId, opts.isAdmin);
 
   const encoder = new TextEncoder();
@@ -135,45 +254,37 @@ export async function executeImageRun(opts: {
     if (!existing) conversationId = null;
     else workspaceId = existing.workspaceId;
   }
-  if (!conversationId) {
-    if (workspaceId) {
-      const ws = await prisma.workspace.findFirst({ where: { id: workspaceId, userId: opts.userId }, select: { id: true } });
-      if (!ws) workspaceId = null;
-    }
-    const conv = await prisma.conversation.create({ data: { userId: opts.userId, modelId: model.id, title: opts.prompt.slice(0, 80), workspaceId } });
-    conversationId = conv.id;
+  if (!conversationId && workspaceId) {
+    const ws = await prisma.workspace.findFirst({ where: { id: workspaceId, userId: opts.userId }, select: { id: true } });
+    if (!ws) workspaceId = null;
   }
 
-  const userMsg = await prisma.message.create({ data: { conversationId, role: 'user', content: opts.prompt, tokensIn: check.promptTokens } });
-  void userMsg;
-  // The placeholder doubles as the cross-navigation marker: renders outlive
-  // the browser request, so a returning user sees this instead of a blank bubble.
-  const assistantMsg = await prisma.message.create({ data: { conversationId, role: 'assistant', content: RENDER_PENDING_TEXT } });
-
-  const renderJobId = `ur_${Date.now()}_${Math.random().toString(36).slice(2, 8)}`;
+  const renderJobId = opts.clientRequestId ?? `ur_${Date.now()}_${Math.random().toString(36).slice(2, 8)}`;
   const reservationAmount = Number(check.reserve);
-  // Reservation + durable job row: ONE transaction, BEFORE any provider call.
-  const reserved = await prisma.$transaction(async (tx) => {
-    const claim = await tx.tokenBalance.updateMany({
-      where: { userId: opts.userId, available: { gte: reservationAmount } },
-      data: { available: { decrement: reservationAmount }, reserved: { increment: reservationAmount } },
-    });
-    if (claim.count === 0) return false;
-    await tx.renderJob.create({
-      data: {
-        id: renderJobId,
-        userId: opts.userId,
-        messageId: assistantMsg.id,
-        modelSlug: model.slug,
-        capability: kind,
-        reservationAmount,
-        promptTokens: check.promptTokens,
-        status: 'prepared',
-      },
-    });
-    return true;
+  // Defect E: reservation + conversation + user message + placeholder message
+  // + durable job row — ALL in ONE transaction, BEFORE any provider call. A
+  // lost reservation race rolls back EVERYTHING, so a 402 can no longer leave
+  // orphaned pending messages or a dangling conversation.
+  const created = await reserveRenderTransaction({
+    userId: opts.userId,
+    modelId: model.id,
+    modelSlug: model.slug,
+    capability: kind,
+    prompt: opts.prompt,
+    promptTokens: check.promptTokens,
+    reservationAmount,
+    conversationId,
+    workspaceId,
+    renderJobId,
+    requestFingerprint,
+  }).catch((err) => {
+    if (err instanceof ReservationLostError) {
+      throw new GatewayError(402, 'Your token balance changed while reserving. Please retry.');
+    }
+    throw err;
   });
-  if (!reserved) throw new GatewayError(402, 'Your token balance changed while reserving. Please retry.');
+  conversationId = created.conversationId;
+  const assistantMsgId = created.assistantMessageId;
 
   const credential = model.Provider.encryptedKey ? decryptSecret(model.Provider.encryptedKey) : null;
   const adapter = adapterForProvider(model.Provider.kind || model.Provider.name);
@@ -213,13 +324,19 @@ export async function executeImageRun(opts: {
           const result = await adapter.generateImage(
             {
               model: model.slug, prompt: opts.prompt, kind, baseUrl: model.Provider.baseUrl,
-              onSubmitted: (jobId) => {
+              onSubmitted: async (jobId) => {
                 submittedJobId = jobId;
-                // Persist providerJobId and the accepted transition in ONE statement.
-                void prisma.renderJob.updateMany({
-                  where: { id: renderJobId, status: 'submitting' },
+                // Defect D: persist providerJobId + accepted state in ONE
+                // statement and AWAIT it — the adapter awaits this callback
+                // before polling, so completion processing can never outrun
+                // the durable id. Failures propagate (never swallowed).
+                const claim = await prisma.renderJob.updateMany({
+                  where: { id: renderJobId, status: { in: ['submitting', 'prepared'] } },
                   data: { status: 'accepted', providerJobId: jobId },
-                }).catch(() => undefined);
+                });
+                if (claim.count === 0) {
+                  throw new Error(`[render] could not persist provider job id for ${renderJobId} — job is no longer in a submittable state`);
+                }
               },
             },
             credential,
@@ -252,7 +369,7 @@ export async function executeImageRun(opts: {
           await casRenderJob(renderJobId, 'completed');
           await prisma.renderJob.update({
             where: { id: renderJobId },
-            data: { resultUrl: url, storageKey: parseStorageKey(url) },
+            data: { resultUrl: url, storageKey: parseStorageKey(url), note },
           });
           await settle({
             userId: opts.userId,
@@ -260,12 +377,12 @@ export async function executeImageRun(opts: {
             outcome: { status, promptTokens: check.promptTokens, completionTokens, outputChars: url.length },
             usageRecordId: renderJobId,
             modelId: model.id,
-            messageId: assistantMsg.id,
+            messageId: assistantMsgId,
             latencyMs,
             renderJobId,
             resultUrl: url,
           });
-          await prisma.message.update({ where: { id: assistantMsg.id }, data: { content: imageContent(url, note, kind), tokensOut: completionTokens } });
+          await prisma.message.update({ where: { id: assistantMsgId }, data: { content: imageContent(url, note, kind), tokensOut: completionTokens } });
           await prisma.renderJob.update({ where: { id: renderJobId }, data: { messageDelivered: true } }).catch(() => undefined);
           await prisma.conversation.update({ where: { id: conversationId }, data: { updatedAt: new Date() } });
         } catch (err) {
@@ -281,7 +398,7 @@ export async function executeImageRun(opts: {
             void pollCancelledJob(renderJobId, submittedJobId!, model.Provider.baseUrl, credential).catch(() => undefined);
           });
           const text = 'Render timed out — the GPU took longer than the allowed window. You have not been charged; the render is being reconciled.';
-          await prisma.message.update({ where: { id: assistantMsg.id }, data: { content: text } }).catch(() => undefined);
+          await prisma.message.update({ where: { id: assistantMsgId }, data: { content: text } }).catch(() => undefined);
         } catch (err) {
           console.error('[image] cancel_requested bookkeeping failed', err);
         }
@@ -291,7 +408,7 @@ export async function executeImageRun(opts: {
           await casRenderJob(renderJobId, 'failed_provider', { errorReason: errorMessage ?? 'provider_failed' });
           await releaseRenderReservation(opts.userId, renderJobId, `provider_failed: ${errorMessage ?? 'unknown'}`, 'error');
           const text = `Render failed: ${errorMessage ?? 'unknown error'} You were not charged for the render.`;
-          await prisma.message.update({ where: { id: assistantMsg.id }, data: { content: text } });
+          await prisma.message.update({ where: { id: assistantMsgId }, data: { content: text } });
           await prisma.conversation.update({ where: { id: conversationId }, data: { updatedAt: new Date() } }).catch(() => undefined);
         } catch (err) {
           console.error('[image] failure bookkeeping failed', err);
@@ -313,7 +430,7 @@ export async function executeImageRun(opts: {
           const text = definitive
             ? `Render failed: ${errorMessage ?? 'the provider rejected the request.'} You were not charged for the render.`
             : 'Render submission is being reconciled — the platform lost the provider response. You have not been charged; check back shortly.';
-          await prisma.message.update({ where: { id: assistantMsg.id }, data: { content: text } }).catch(() => undefined);
+          await prisma.message.update({ where: { id: assistantMsgId }, data: { content: text } }).catch(() => undefined);
         } catch (err) {
           console.error('[image] submission ambiguity bookkeeping failed', err);
         }

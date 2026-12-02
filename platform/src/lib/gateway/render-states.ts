@@ -2,6 +2,7 @@
 // Pure module: no DB, no provider calls. Every transition below is executed
 // as a compare-and-set (CAS) UPDATE ... WHERE status IN (<allowed-from>) so a
 // terminal state can never be re-entered and two workers can never both win.
+import { createHash } from 'node:crypto';
 
 export const RENDER_JOB_STATES = [
   'prepared',           // reservation + row persisted, provider not yet called
@@ -73,6 +74,33 @@ export function casGuard(to: RenderJobStatus): readonly RenderJobStatus[] | null
     default:
       return null; // completed_late and terminal states have no outgoing CAS
   }
+}
+
+/**
+ * Deterministic reservation amount for a flat-fee render: the FULL maximum
+ * customer charge is exactly prompt estimate + flat fee. No extra margin is
+ * added — a user whose balance covers the known charge must not be rejected
+ * (defect F), and settlement charges prompt + flat fee, so the reservation
+ * bounds the charge exactly.
+ */
+export function renderReservationAmount(promptTokens: number, flatFee: number): number {
+  return Math.max(0, promptTokens) + Math.max(0, flatFee);
+}
+
+/**
+ * Canonical request fingerprint for render idempotency (§4): binds an optional
+ * clientRequestId to (userId, modelSlug, prompt, kind) so a repeated identical
+ * request can be recognised and a key reuse with a different payload rejected.
+ */
+export function requestFingerprintOf(parts: {
+  userId: string;
+  modelSlug: string;
+  prompt: string;
+  kind: string;
+}): string {
+  const canonical = [parts.userId, parts.modelSlug, parts.kind, parts.prompt].join('\u0000');
+  // FIPS-compatible SHA-256 in every supported Node runtime.
+  return createHash('sha256').update(canonical, 'utf8').digest('hex');
 }
 
 /**

@@ -81,6 +81,9 @@ describe('settle() render path — exactly-once via terminal CAS', () => {
   it('a commit-ack-loss retry (CAS matches 0 rows) reads the committed outcome and writes NOTHING', async () => {
     const { settle } = await import('../src/lib/gateway/run');
     tx.renderJob.updateMany.mockResolvedValueOnce({ count: 0 });
+    // The CAS had actually COMMITTED before the ack was lost: the durable job
+    // status is 'settled' — that is what authorises the idempotent success.
+    db.renderJob.findUnique.mockResolvedValueOnce(jobRow('settled'));
     db.usageRecord.findUnique.mockResolvedValueOnce({ id: JOB_ID, totalTokens: 8_020 });
 
     await settle({
@@ -138,6 +141,88 @@ describe('settle() render path — exactly-once via terminal CAS', () => {
     // available increment = R - R = 0; ledger delta = -R (never below reservation)
     expect(tx.tokenBalance.updateMany.mock.calls[0][0].data.available).toEqual({ increment: BigInt(0) });
     expect(tx.tokenLedger.create.mock.calls[0][0].data.delta).toBe(-BigInt(RESERVE));
+  });
+});
+
+describe('defect A — settle authority is the durable RenderJob status', () => {
+  // Hermetic per-test mock state: vitest's clearAllMocks does NOT clear queued
+  // Once implementations, so each test resets the mocks it drives explicitly.
+  beforeEach(() => {
+    db.renderJob.findUnique.mockReset();
+    db.usageRecord.findUnique.mockReset();
+    tx.renderJob.updateMany.mockReset();
+    tx.renderJob.updateMany.mockResolvedValue({ count: 0 });
+    tx.tokenBalance.updateMany.mockReset();
+    tx.tokenLedger.create.mockReset();
+    tx.usageRecord.create.mockReset();
+    db.model.findUnique.mockReset();
+    db.model.findUnique.mockResolvedValue(null);
+  });
+
+  const settleOpts = {
+    userId: USER,
+    check: { reserve: BigInt(RESERVE), promptTokens: 20, modelSlug: 'wan-2.2-t2v', plan: {} as never },
+    outcome: { status: 'completed' as const, promptTokens: 20, completionTokens: 8_000, outputChars: 10 },
+    usageRecordId: JOB_ID,
+    modelId: 'model_1',
+    messageId: 'msg_1',
+    latencyMs: 100,
+    renderJobId: JOB_ID,
+  };
+
+  it('a settle whose CAS lost to a RELEASE throws — the release-created parity UsageRecord is NOT mistaken for a committed settlement', async () => {
+    const { settle } = await import('../src/lib/gateway/run');
+    tx.renderJob.updateMany.mockResolvedValueOnce({ count: 0 });
+    // Exactly the Antigravity reproduction: release ran first, so the parity
+    // UsageRecord EXISTS — but the job is 'released', and that is authoritative.
+    db.renderJob.findUnique.mockResolvedValueOnce(jobRow('released'));
+    db.usageRecord.findUnique.mockResolvedValueOnce({ id: JOB_ID, status: 'error', totalTokens: 0 });
+
+    await expect(settle(settleOpts)).rejects.toThrow(/not in a settleable state/);
+    expect(tx.tokenBalance.updateMany).not.toHaveBeenCalled();
+    expect(tx.tokenLedger.create).not.toHaveBeenCalled();
+  });
+
+  it('a settle whose CAS lost to completed_late / needs_review throws as well', async () => {
+    const { settle } = await import('../src/lib/gateway/run');
+    for (const status of ['completed_late', 'needs_review', 'failed_provider', 'prepared']) {
+      db.renderJob.findUnique.mockReset();
+      db.usageRecord.findUnique.mockReset();
+      db.renderJob.findUnique.mockResolvedValueOnce(jobRow(status));
+      db.usageRecord.findUnique.mockResolvedValue({ id: JOB_ID, status: 'error', totalTokens: 0 });
+      await expect(settle(settleOpts)).rejects.toThrow(/not in a settleable state/);
+      expect(tx.tokenBalance.updateMany).not.toHaveBeenCalled();
+    }
+  });
+
+  it('a DUPLICATE settlement (job already settled + committed UsageRecord verified) is an idempotent success with ZERO writes', async () => {
+    const { settle } = await import('../src/lib/gateway/run');
+    tx.renderJob.updateMany.mockResolvedValueOnce({ count: 0 });
+    db.renderJob.findUnique.mockResolvedValueOnce(jobRow('settled'));
+    db.usageRecord.findUnique.mockResolvedValueOnce({ id: JOB_ID, status: 'completed', totalTokens: 8_020 });
+
+    await expect(settle(settleOpts)).resolves.toBeUndefined();
+    expect(tx.usageRecord.create).not.toHaveBeenCalled();
+    expect(tx.tokenBalance.updateMany).not.toHaveBeenCalled();
+    expect(tx.tokenLedger.create).not.toHaveBeenCalled();
+  });
+
+  it('a commit-ack-loss retry (job settled but UsageRecord missing) is a hard error, never a silent success', async () => {
+    const { settle } = await import('../src/lib/gateway/run');
+    tx.renderJob.updateMany.mockResolvedValueOnce({ count: 0 });
+    db.renderJob.findUnique.mockResolvedValueOnce(jobRow('settled'));
+    db.usageRecord.findUnique.mockResolvedValueOnce(null);
+
+    await expect(settle(settleOpts)).rejects.toThrow(/no committed UsageRecord/);
+    expect(tx.tokenBalance.updateMany).not.toHaveBeenCalled();
+  });
+
+  it('a CAS loss with a missing RenderJob row throws (status=missing)', async () => {
+    const { settle } = await import('../src/lib/gateway/run');
+    tx.renderJob.updateMany.mockResolvedValueOnce({ count: 0 });
+    db.renderJob.findUnique.mockResolvedValueOnce(null);
+
+    await expect(settle(settleOpts)).rejects.toThrow(/status=missing/);
   });
 });
 

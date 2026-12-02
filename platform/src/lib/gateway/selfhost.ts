@@ -68,6 +68,70 @@ type HealthBody = { gpu?: string; engine?: string; jobs_active?: number };
 type SubmitBody = { job_id?: string };
 type JobBody = { status?: string; outputs?: string[]; error?: string };
 
+// ── Phase 0.4 recovery: standalone job-status helper for the recovery sweep ──
+
+export type SelfhostStatusResult =
+  | { state: 'COMPLETED'; url: string | null; error?: string }
+  | { state: 'FAILED' | 'CANCELLED' | 'TIMED_OUT'; url: null; error?: string }
+  | { state: 'IN_QUEUE' | 'IN_PROGRESS'; url: null }
+  | { state: 'UNKNOWN'; url: null; error: string };
+
+const SELFHOST_STATE_MAP: Record<string, SelfhostStatusResult['state']> = {
+  queued: 'IN_QUEUE',
+  processing: 'IN_PROGRESS',
+  running: 'IN_PROGRESS',
+  completed: 'COMPLETED',
+  failed: 'FAILED',
+  cancelled: 'CANCELLED',
+  canceled: 'CANCELLED',
+  timed_out: 'TIMED_OUT',
+};
+
+/**
+ * Single GET /jobs/{id} probe using the SAME established self-hosted worker
+ * contract as generateImage (worker/app.py: {status, outputs, error}, lowercase
+ * statuses). Never throws for provider-side conditions — unknown statuses and
+ * network failures come back as UNKNOWN so the sweeper preserves the job.
+ */
+export async function getSelfhostJobStatus(
+  baseUrl: string | null | undefined,
+  credential: string | null,
+  jobId: string,
+): Promise<SelfhostStatusResult> {
+  let base: string;
+  try {
+    base = workerBase(baseUrl);
+  } catch (err) {
+    return { state: 'UNKNOWN', url: null, error: (err as Error).message };
+  }
+  try {
+    const res = await fetch(`${base}/jobs/${encodeURIComponent(jobId)}`, { headers: workerHeaders(credential) });
+    if (res.status === 404) {
+      return { state: 'UNKNOWN', url: null, error: `selfhost job ${jobId} not found (worker may have restarted)` };
+    }
+    if (!res.ok) {
+      return { state: 'UNKNOWN', url: null, error: `selfhost worker answered ${res.status} ${res.statusText}` };
+    }
+    const job = (await res.json()) as JobBody;
+    const state = SELFHOST_STATE_MAP[(job.status ?? '').toLowerCase()];
+    if (!state) {
+      return { state: 'UNKNOWN', url: null, error: `unrecognised selfhost status ${String(job.status)}` };
+    }
+    if (state === 'UNKNOWN') {
+      return { state, url: null, error: `selfhost reported status ${String(job.status)}` };
+    }
+    if (state === 'COMPLETED') {
+      return { state, url: job.outputs?.[0] ?? null, error: job.error };
+    }
+    if (state === 'FAILED' || state === 'CANCELLED' || state === 'TIMED_OUT') {
+      return { state, url: null, error: job.error };
+    }
+    return { state, url: null };
+  } catch (err) {
+    return { state: 'UNKNOWN', url: null, error: (err as Error).message };
+  }
+}
+
 export const selfHostedAdapter: ProviderAdapter = {
   async *streamChat(params: ChatParams, credential: string | null, signal?: AbortSignal): AsyncGenerator<ChatEvent> {
     const base = workerBase(params.baseUrl);
@@ -93,6 +157,9 @@ export const selfHostedAdapter: ProviderAdapter = {
     );
     const queued = (await submit.json()) as SubmitBody;
     if (!queued.job_id) throw new GatewayError(502, 'The self-hosted worker did not return a job id.');
+    // Phase 0.4: same durability contract as the RunPod adapter — the job id
+    // is durably persisted (awaited) before polling starts.
+    await req.onSubmitted?.(queued.job_id);
 
     for (;;) {
       if (signal?.aborted) throw new GatewayError(499, ABORTED);

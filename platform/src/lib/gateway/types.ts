@@ -36,8 +36,14 @@ export type ImageRequest = {
   prompt: string;
   kind: ImageKind;
   baseUrl?: string | null;
-  /** Phase 0.4: invoked the moment the provider accepts the job, so the id can be persisted before polling starts. */
-  onSubmitted?: (providerJobId: string) => void;
+  /**
+   * Phase 0.4: invoked the moment the provider accepts the job, so the id can
+   * be persisted before polling starts. Defect D: the callback is AWAITED by
+   * every adapter — a returned promise must resolve (provider id durably
+   * committed) before the adapter polls for completion; a rejection is
+   * propagated instead of being silently swallowed.
+   */
+  onSubmitted?: (providerJobId: string) => void | Promise<void>;
 };
 export type ImageResult = { url: string; kind: ImageKind; note?: string; providerJobId?: string };
 

@@ -114,6 +114,17 @@ export const imageSchema = z.object({
   prompt: z.string().trim().min(1).max(2000),
   conversationId: z.string().trim().max(64).optional().nullable(),
   workspaceId: z.string().trim().max(64).optional().nullable(),
+  // §4 optional client-side idempotency key: scoped to the authenticated user
+  // and bound to the request payload. Repeating the same key+payload returns
+  // the existing render; reusing the key with a different payload is a 409.
+  clientRequestId: z
+    .string()
+    .trim()
+    .min(8)
+    .max(64)
+    .regex(/^[A-Za-z0-9_-]+$/, 'clientRequestId may only contain letters, digits, "_" and "-"')
+    .optional()
+    .nullable(),
 });
 
 export const checkoutSchema = z.object({

@@ -166,7 +166,10 @@ export const runpodServerlessAdapter: ProviderAdapter = {
     const submitted = (await submit.json()) as RunpodJob;
     const jobId = submitted.id;
     if (!jobId) throw new GatewayError(502, 'RunPod did not return a job id for the render.');
-    req.onSubmitted?.(jobId);
+    // Defect D: AWAIT submission persistence — the provider can complete in
+    // seconds, and completion processing must never outrun the durable
+    // providerJobId write. A persistence failure propagates to the caller.
+    await req.onSubmitted?.(jobId);
 
     for (;;) {
       if (signal?.aborted) throw new GatewayError(499, ABORTED);

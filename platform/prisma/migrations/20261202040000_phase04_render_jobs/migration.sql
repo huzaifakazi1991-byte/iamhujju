@@ -13,6 +13,8 @@ CREATE TABLE "RenderJob" (
     "status" TEXT NOT NULL,
     "resultUrl" TEXT,
     "storageKey" TEXT,
+    "note" TEXT,
+    "requestFingerprint" TEXT,
     "messageDelivered" BOOLEAN NOT NULL DEFAULT false,
     "errorReason" TEXT,
     "settledAt" TIMESTAMP(3),

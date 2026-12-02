@@ -9,7 +9,7 @@ import { buildContextBlock, withContext } from '@/lib/context';
 import { buildRenderSystemHint, intentFromMessages } from '@/lib/render-intent';
 import { GatewayError, messageText, type ChatMessage, type ImageKind } from '@/lib/gateway/types';
 import { renderCostTokens } from '@/lib/gateway/render-pricing';
-import { NON_TERMINAL_RENDER_STATES, SETTLEABLE_RENDER_STATES, settlementArithmetic } from '@/lib/gateway/render-states';
+import { NON_TERMINAL_RENDER_STATES, SETTLEABLE_RENDER_STATES, renderReservationAmount, settlementArithmetic } from '@/lib/gateway/render-states';
 
 type PlanRow = {
   id: string;
@@ -122,15 +122,21 @@ export async function preflight(opts: {
     throw new GatewayError(402, 'Your token balance is exhausted. Upgrade your plan or ask the administrator for more tokens.');
   }
 
-  // Phase 0.4: renders reserve the FULL maximum customer charge — prompt
-  // estimate + 128 buffer + flat render fee — atomically before submission,
-  // so every later decrement is bounded by a prior reservation and a
-  // successful render can never drive available negative. Chat keeps the
+  // Phase 0.4: renders reserve the FULL maximum customer charge — the exact
+  // flat-fee charge (prompt + flat fee) — atomically before submission, so a
+  // successful render can never drive available negative and a user whose
+  // balance exactly covers the known charge is never rejected. Chat keeps the
   // prompt+128 reservation and the settle-time true-up.
   const flatFee = opts.render && (model.capability === 'image' || model.capability === 'video')
     ? renderCostTokens(model.flatCostTokens, model.capability as ImageKind)
     : 0;
-  const wanted = opts.render ? promptTokens + 128 + flatFee : promptTokens + 128;
+  // Defect F: flat-fee renders reserve the EXACT known charge (prompt + flat
+  // fee) — settlement bills prompt + flat fee, so adding a margin here would
+  // reject users whose balance covers the real charge. Chat keeps the
+  // prompt+128 reservation and its settle-time true-up.
+  const wanted = opts.render
+    ? renderReservationAmount(promptTokens, flatFee)
+    : promptTokens + 128;
   if (opts.render) {
     if (available < wanted) {
       throw new GatewayError(402, `This render needs ${wanted.toLocaleString()} tokens (prompt + ${flatFee.toLocaleString()} render fee) but only ${available.toLocaleString()} are available. Top up or retry later.`);
@@ -355,10 +361,28 @@ async function settleRender(
   });
 
   if (!claimed) {
-    // Commit-ack loss or concurrent worker: read the committed outcome.
+    // Defect A: the durable RenderJob financial state is the AUTHORITY for
+    // idempotency — a UsageRecord also exists after release (the parity row),
+    // so its mere presence previously masked a settle-after-release as
+    // "success". Idempotent success is ONLY safe when the job is already
+    // 'settled' (commit-ack loss / concurrent settle) AND the committed
+    // settlement is verified. Any other state (released, completed_late,
+    // needs_review…) is a hard error — never a silent success, never a second
+    // charge or refund.
+    const job = await prisma.renderJob.findUnique({
+      where: { id: opts.renderJobId },
+      select: { status: true },
+    });
+    if (!job || job.status !== 'settled') {
+      throw new Error(
+        `[render-settle] RenderJob ${opts.renderJobId} was not in a settleable state (status=${job?.status ?? 'missing'})`,
+      );
+    }
     const existing = await prisma.usageRecord.findUnique({ where: { id: opts.renderJobId } });
     if (!existing) {
-      throw new Error(`[render-settle] RenderJob ${opts.renderJobId} was not in a settleable state and has no UsageRecord`);
+      throw new Error(
+        `[render-settle] RenderJob ${opts.renderJobId} reports settled but has no committed UsageRecord`,
+      );
     }
   }
 }

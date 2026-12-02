@@ -4,6 +4,27 @@ import { creditTokensInTx } from '@/lib/gateway/run';
 import { sendMail } from '@/lib/mail';
 import { findTopupPack } from '@/lib/topup';
 
+function isP2002(err: unknown): boolean {
+  return typeof err === 'object' && err !== null && (err as { code?: string }).code === 'P2002';
+}
+
+/**
+ * Defect G: resolve a P2002 unique-constraint race (concurrent client verify
+ * and webhook processing) idempotently. The loser re-reads the durable state:
+ * the operation counts as already processed ONLY when the committed Payment
+ * AND its matching TokenLedger credit (reason 'purchase', referenceId =
+ * payment.id) are both present. Unrelated errors are rethrown.
+ */
+async function resolveCreditRace(userId: string, paymentId: string): Promise<Response | null> {
+  const existing = await prisma.payment.findUnique({ where: { razorpayPaymentId: paymentId } });
+  if (!existing) return null;
+  const credited = await prisma.tokenLedger.findUnique({
+    where: { userId_reason_referenceId: { userId, reason: 'purchase', referenceId: existing.id } },
+  }).catch(() => null);
+  if (!credited) return null;
+  return ok({ ok: true, alreadyProcessed: true });
+}
+
 async function applyUpgrade(opts: {
   userId: string;
   planSlug: string;
@@ -36,39 +57,50 @@ async function applyUpgrade(opts: {
     }
   }
 
-  const payment = await prisma.$transaction(async (tx) => {
-    const payment = await tx.payment.create({
-      data: {
-        userId,
-        amount: interval === 'yearly' ? (plan.priceYearlyInrPaise ?? plan.priceYearly ?? plan.priceMonthly) : (plan.priceMonthlyInrPaise ?? plan.priceMonthly),
-        currency: 'inr',
-        status: 'succeeded',
-        stripePaymentId: `razorpay_${paymentId}`,
-        razorpayOrderId: orderId,
-        razorpayPaymentId: paymentId,
-        tokensGranted: tokens,
-      },
+  let payment;
+  try {
+    payment = await prisma.$transaction(async (tx) => {
+      const payment = await tx.payment.create({
+        data: {
+          userId,
+          amount: interval === 'yearly' ? (plan.priceYearlyInrPaise ?? plan.priceYearly ?? plan.priceMonthly) : (plan.priceMonthlyInrPaise ?? plan.priceMonthly),
+          currency: 'inr',
+          status: 'succeeded',
+          stripePaymentId: `razorpay_${paymentId}`,
+          razorpayOrderId: orderId,
+          razorpayPaymentId: paymentId,
+          tokensGranted: tokens,
+        },
+      });
+      await tx.subscription.updateMany({
+        where: { userId, status: { in: ['active', 'trialing'] }, Plan: { isFree: false } },
+        data: { status: 'canceled' },
+      });
+      await tx.subscription.create({
+        data: {
+          userId,
+          planId: plan.id,
+          status: 'active',
+          stripeSubscriptionId: `razorpay_sub_${orderId}`,
+          currentPeriodStart: now,
+          currentPeriodEnd: periodEnd,
+        },
+      });
+      // Phase 0.4: payment, entitlement and token credit are now ONE atomic
+      // transaction — a payment can never be recorded as succeeded without its
+      // tokens being credited (and vice versa).
+      await creditTokensInTx(tx, userId, tokens, 'purchase', payment.id);
+      return payment;
     });
-    await tx.subscription.updateMany({
-      where: { userId, status: { in: ['active', 'trialing'] }, Plan: { isFree: false } },
-      data: { status: 'canceled' },
-    });
-    await tx.subscription.create({
-      data: {
-        userId,
-        planId: plan.id,
-        status: 'active',
-        stripeSubscriptionId: `razorpay_sub_${orderId}`,
-        currentPeriodStart: now,
-        currentPeriodEnd: periodEnd,
-      },
-    });
-    // Phase 0.4: payment, entitlement and token credit are now ONE atomic
-    // transaction — a payment can never be recorded as succeeded without its
-    // tokens being credited (and vice versa).
-    await creditTokensInTx(tx, userId, tokens, 'purchase', payment.id);
-    return payment;
-  });
+  } catch (err) {
+    // Defect G: concurrent verify + webhook both passed the findUnique check;
+    // the unique constraint made one of them fail. Resolve idempotently.
+    if (isP2002(err)) {
+      const raced = await resolveCreditRace(userId, paymentId);
+      if (raced) return raced;
+    }
+    throw err;
+  }
 
   await sendMail({
     to: (await prisma.user.findUnique({ where: { id: userId }, select: { email: true } }))?.email ?? '',
@@ -92,22 +124,32 @@ async function applyTopup(opts: { userId: string; packId: string; orderId: strin
   if (already) return ok({ ok: true, alreadyProcessed: true });
 
   // Phase 0.4: payment record + token credit are now ONE atomic transaction.
-  const payment = await prisma.$transaction(async (tx) => {
-    const payment = await tx.payment.create({
-      data: {
-        userId,
-        amount: pack.inrPaise,
-        currency: 'inr',
-        status: 'succeeded',
-        stripePaymentId: `razorpay_${paymentId}`,
-        razorpayOrderId: orderId,
-        razorpayPaymentId: paymentId,
-        tokensGranted: pack.tokens,
-      },
+  let payment;
+  try {
+    payment = await prisma.$transaction(async (tx) => {
+      const payment = await tx.payment.create({
+        data: {
+          userId,
+          amount: pack.inrPaise,
+          currency: 'inr',
+          status: 'succeeded',
+          stripePaymentId: `razorpay_${paymentId}`,
+          razorpayOrderId: orderId,
+          razorpayPaymentId: paymentId,
+          tokensGranted: pack.tokens,
+        },
+      });
+      await creditTokensInTx(tx, userId, pack.tokens, 'purchase', payment.id);
+      return payment;
     });
-    await creditTokensInTx(tx, userId, pack.tokens, 'purchase', payment.id);
-    return payment;
-  });
+  } catch (err) {
+    // Defect G: same unique-race resolution as applyUpgrade.
+    if (isP2002(err)) {
+      const raced = await resolveCreditRace(userId, paymentId);
+      if (raced) return raced;
+    }
+    throw err;
+  }
   await sendMail({
     to: (await prisma.user.findUnique({ where: { id: userId }, select: { email: true } }))?.email ?? '',
     subject: `Receipt — ${pack.name} token pack`,

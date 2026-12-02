@@ -1,6 +1,7 @@
 import { prisma } from '@/lib/db';
 import { settle, releaseRenderReservation } from '@/lib/gateway/run';
-import { getJobStatus } from '@/lib/gateway/runpod-serverless';
+import { getJobStatus, type RunpodStatusResult } from '@/lib/gateway/runpod-serverless';
+import { getSelfhostJobStatus, type SelfhostStatusResult } from '@/lib/gateway/selfhost';
 import { decryptSecret } from '@/lib/crypto';
 import { casGuard, parseStorageKey, POLLABLE_RENDER_STATES, type RenderJobStatus } from '@/lib/gateway/render-states';
 import { imageContent } from '@/lib/gateway/run-image';
@@ -19,15 +20,43 @@ async function casRenderJob(id: string, to: RenderJobStatus, extra?: { errorReas
 }
 
 /** Best-effort message delivery from the durable storage URL. */
-async function deliverMessage(job: { id: string; messageId: string; capability: string; resultUrl: string | null }) {
+export async function deliverMessage(job: {
+  id: string;
+  messageId: string;
+  capability: string;
+  resultUrl: string | null;
+  note?: string | null;
+}) {
   if (!job.resultUrl) return false;
   const kind = job.capability === 'video' ? 'video' : 'image';
   await prisma.message.update({
     where: { id: job.messageId },
-    data: { content: imageContent(job.resultUrl, null, kind) },
+    data: { content: imageContent(job.resultUrl, job.note ?? null, kind) },
   });
   await prisma.renderJob.update({ where: { id: job.id }, data: { messageDelivered: true } });
   return true;
+}
+
+/**
+ * Provider-aware status dispatch (defect C): polls using the adapter contract
+ * of the PERSISTED provider kind — RunPod Serverless /status/{id} for
+ * runpod-serverless, the established GET /jobs/{id} worker contract for
+ * selfhost. Unknown kinds yield UNKNOWN (job preserved, never refunded).
+ */
+async function getProviderJobStatus(
+  providerKind: string,
+  baseUrl: string | null,
+  credential: string | null,
+  jobId: string,
+): Promise<RunpodStatusResult | SelfhostStatusResult> {
+  const kind = providerKind.trim().toLowerCase();
+  if (kind === 'runpod-serverless' || kind === 'serverless') {
+    return getJobStatus(baseUrl, credential, jobId);
+  }
+  if (kind === 'selfhost' || kind === 'self-hosted' || kind === 'gpu-worker') {
+    return getSelfhostJobStatus(baseUrl, credential, jobId);
+  }
+  return { state: 'UNKNOWN', url: null, error: `provider kind "${providerKind}" has no polling contract` };
 }
 
 /** Idempotent settlement for a completed render observed by the sweeper. */
@@ -92,40 +121,22 @@ export async function reconcileRenderJobs(): Promise<{
   });
   for (const job of pollable) {
     if (!job.providerJobId) continue;
-    const model = await prisma.model.findUnique({
-      where: { slug: job.modelSlug },
-      select: { Provider: { select: { baseUrl: true, encryptedKey: true, enabled: true } } },
-    });
-    if (!model) continue;
-    const credential = model.Provider.encryptedKey ? decryptSecret(model.Provider.encryptedKey) : null;
-    const status = await getJobStatus(model.Provider.baseUrl, credential, job.providerJobId);
-
-    if (status.state === 'COMPLETED') {
-      if (job.status === 'cancel_requested') {
-        if (await casRenderJob(job.id, 'completed_late', { errorReason: 'late_completion: provider completed after cancel_requested — policy pending' })) late++;
-        continue;
-      }
-      if (await casRenderJob(job.id, 'completed')) {
-        if (status.url) {
-          await prisma.renderJob.update({ where: { id: job.id }, data: { resultUrl: status.url, storageKey: parseStorageKey(status.url) } }).catch(() => undefined);
-        }
-        const fresh = await prisma.renderJob.findUnique({ where: { id: job.id } });
-        if (!fresh) continue;
-        if (!fresh.resultUrl) {
-          // Output URL expired or absent — never charge for undelivered media.
-          if (await releaseRenderReservation(fresh.userId, fresh.id, 'output_unrecoverable_after_completion', 'error')) released++;
-          continue;
-        }
-        const result = await settleCompletedJob(fresh);
-        if (result === 'settled') {
-          settledCount++;
-          if (await deliverMessage({ id: fresh.id, messageId: fresh.messageId, capability: fresh.capability, resultUrl: fresh.resultUrl })) delivered++;
-        }
-      }
-    } else if (status.state === 'FAILED' || status.state === 'CANCELLED' || status.state === 'TIMED_OUT') {
-      if (await releaseRenderReservation(job.userId, job.id, `provider_${status.state.toLowerCase()}`, 'aborted')) released++;
+    // Defect C: per-job isolation — one unavailable or malformed provider job
+    // must never abort the whole sweep. Failures are logged with structured
+    // context and the job's reservation and state are preserved (never
+    // refunded on polling failure).
+    try {
+      const outcome = await reconcilePollableJob({ ...job, providerJobId: job.providerJobId });
+      if (outcome === 'settled') { settledCount++; delivered++; }
+      else if (outcome === 'released') released++;
+      else if (outcome === 'late') late++;
+    } catch (err) {
+      console.error(
+        `[recovery] poll failed job=${job.id} providerJobId=${job.providerJobId} status=${job.status}: ${
+          err instanceof Error ? err.message : String(err)
+        }`,
+      );
     }
-    // IN_QUEUE / IN_PROGRESS / UNKNOWN → leave for the next sweep.
   }
 
   // 3. Settled-but-undelivered → repair the message from the durable URL.
@@ -135,7 +146,7 @@ export async function reconcileRenderJobs(): Promise<{
   });
   for (const job of undelivered) {
     try {
-      if (await deliverMessage({ id: job.id, messageId: job.messageId, capability: job.capability, resultUrl: job.resultUrl })) delivered++;
+      if (await deliverMessage({ id: job.id, messageId: job.messageId, capability: job.capability, resultUrl: job.resultUrl, note: job.note })) delivered++;
     } catch (err) {
       console.error(`[recovery] message repair failed for ${job.id}`, err);
     }
@@ -157,4 +168,67 @@ export async function reconcileRenderJobs(): Promise<{
   }
 
   return { escalated, settled: settledCount, released, delivered, late, mismatches };
+}
+
+/** Drive ONE pollable job to a definitive outcome via its provider contract. */
+async function reconcilePollableJob(job: {
+  id: string;
+  userId: string;
+  modelSlug: string;
+  capability: string;
+  status: string;
+  providerJobId: string;
+}): Promise<'settled' | 'released' | 'late' | 'pending'> {
+  const model = await prisma.model.findUnique({
+    where: { slug: job.modelSlug },
+    select: { Provider: { select: { name: true, kind: true, baseUrl: true, encryptedKey: true, enabled: true } } },
+  });
+  if (!model) {
+    console.error(`[recovery] poll skipped job=${job.id}: model ${job.modelSlug} not found`);
+    return 'pending';
+  }
+  const credential = model.Provider.encryptedKey ? decryptSecret(model.Provider.encryptedKey) : null;
+  const status = await getProviderJobStatus(
+    model.Provider.kind || model.Provider.name,
+    model.Provider.baseUrl,
+    credential,
+    job.providerJobId,
+  );
+
+  if (status.state === 'COMPLETED') {
+    if (job.status === 'cancel_requested') {
+      const claimed = await casRenderJob(job.id, 'completed_late', {
+        errorReason: 'late_completion: provider completed after cancel_requested — policy pending',
+      });
+      return claimed ? 'late' : 'pending';
+    }
+    if (await casRenderJob(job.id, 'completed')) {
+      if (status.url) {
+        await prisma.renderJob.update({ where: { id: job.id }, data: { resultUrl: status.url, storageKey: parseStorageKey(status.url) } }).catch(() => undefined);
+      }
+      const fresh = await prisma.renderJob.findUnique({ where: { id: job.id } });
+      if (!fresh) return 'pending';
+      if (!fresh.resultUrl) {
+        // Output URL expired or absent — never charge for undelivered media.
+        if (await releaseRenderReservation(fresh.userId, fresh.id, 'output_unrecoverable_after_completion', 'error')) return 'released';
+        return 'pending';
+      }
+      const result = await settleCompletedJob(fresh);
+      if (result === 'settled') {
+        await deliverMessage({ id: fresh.id, messageId: fresh.messageId, capability: fresh.capability, resultUrl: fresh.resultUrl, note: fresh.note });
+        return 'settled';
+      }
+    }
+    return 'pending';
+  }
+
+  if (status.state === 'FAILED' || status.state === 'CANCELLED' || status.state === 'TIMED_OUT') {
+    return (await releaseRenderReservation(job.userId, job.id, `provider_${status.state.toLowerCase()}`, 'aborted')).released
+      ? 'released'
+      : 'pending';
+  }
+
+  // IN_QUEUE / IN_PROGRESS / UNKNOWN → leave for the next sweep. Polling
+  // failures NEVER refund: the reservation and state are preserved.
+  return 'pending';
 }
