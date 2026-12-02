@@ -31,8 +31,21 @@ export type StreamLimits = {
 };
 
 export type ImageKind = 'image' | 'video';
-export type ImageRequest = { model: string; prompt: string; kind: ImageKind; baseUrl?: string | null };
-export type ImageResult = { url: string; kind: ImageKind; note?: string };
+export type ImageRequest = {
+  model: string;
+  prompt: string;
+  kind: ImageKind;
+  baseUrl?: string | null;
+  /**
+   * Phase 0.4: invoked the moment the provider accepts the job, so the id can
+   * be persisted before polling starts. Defect D: the callback is AWAITED by
+   * every adapter — a returned promise must resolve (provider id durably
+   * committed) before the adapter polls for completion; a rejection is
+   * propagated instead of being silently swallowed.
+   */
+  onSubmitted?: (providerJobId: string) => void | Promise<void>;
+};
+export type ImageResult = { url: string; kind: ImageKind; note?: string; providerJobId?: string };
 
 export type ProviderAdapter = {
   streamChat(params: ChatParams, credential: string | null, signal?: AbortSignal): AsyncGenerator<ChatEvent>;

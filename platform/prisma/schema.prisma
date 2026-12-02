@@ -54,6 +54,7 @@ model User {
   verificationTokens VerificationToken[]
   directThread  DirectThread?
   groupMessages GroupMessage[]
+  renderJobs    RenderJob[]
 
   @@index([whatsappCodeHash])
   @@index([whatsappPhone])
@@ -187,6 +188,41 @@ model TokenLedger {                     // every balance change, append-only
   User        User     @relation(fields: [userId], references: [id])
   @@index([userId, createdAt])
   @@index([reason, createdAt])
+  // Phase 0.4: makes settlement/release/purchase accounting exactly-once at the
+  // database level. PostgreSQL unique indexes permit unlimited NULL referenceIds,
+  // so ledger rows without a reference never collide. A historical-duplicate
+  // pre-check is REQUIRED before applying (see the migration file).
+  @@unique([userId, reason, referenceId])
+}
+
+// ── Durable Render Jobs (Phase 0.4: transaction integrity & recovery) ──
+// One row per generation, created in the SAME transaction as the token
+// reservation, BEFORE any provider call. Owns the reservation identity, the
+// RunPod job id, the submission state machine and the media delivery state.
+model RenderJob {
+  id                String    @id            // = UsageRecord.id = settlement idempotency key
+  userId            String
+  messageId         String    @unique        // 1:1 with the ⏳ placeholder message
+  modelSlug         String
+  capability        String                   // image | video
+  providerJobId     String?   @unique        // RunPod job id; written in the same UPDATE as status→accepted
+  reservationAmount Int                      // R = prompt + flat fee (full max charge), reserved atomically
+  promptTokens      Int                      // prompt estimate at reserve time (sweeper settlements reuse it)
+  status            String                   // see lib/gateway/render-states.ts
+  resultUrl         String?                  // durable storage URL (Supabase), persisted BEFORE settle
+  storageKey        String?                  // storage object key when the URL is parseable
+  note              String?                  // provider result note, preserved for message repair
+  requestFingerprint String?                 // sha256(userId|modelSlug|kind|prompt) bound to a clientRequestId (§4)
+  messageDelivered  Boolean   @default(false)
+  errorReason       String?
+  settledAt         DateTime?
+  createdAt         DateTime  @default(now())
+  updatedAt         DateTime  @updatedAt
+  User              User      @relation(fields: [userId], references: [id])
+  Message           Message   @relation(fields: [messageId], references: [id])
+
+  @@index([status, updatedAt])               // recovery sweeper scans
+  @@index([userId, createdAt])
 }
 
 // ── AI Gateway ─────────────────────────────────
@@ -273,6 +309,7 @@ model Message {
   createdAt      DateTime @default(now())
   Conversation   Conversation @relation(fields: [conversationId], references: [id], onDelete: Cascade)
   usage          UsageRecord[]
+  renderJob      RenderJob?
 }
 
 model UsageRecord {                     // one per gateway request, success or fail
@@ -337,7 +374,7 @@ model PlatformSetting {                 // feature flags, free-tier config, etc.
 model WebhookEvent {                    // idempotency for payment webhooks
   id          String   @id              // provider event id
   type        String
-  processedAt DateTime @default(now())
+  processedAt DateTime?                // Phase 0.4: NULL until the business operation durably completes
   @@unique([id])
 }
 

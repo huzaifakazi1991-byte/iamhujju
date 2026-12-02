@@ -85,6 +85,56 @@ export function outputUrlFromRunpod(output: unknown): string | null {
   return null;
 }
 
+// ── Phase 0.4: standalone job-status / cancel helpers for the recovery sweep ──
+
+export type RunpodStatusResult =
+  | { state: 'COMPLETED'; url: string | null; error?: string }
+  | { state: 'FAILED' | 'CANCELLED' | 'TIMED_OUT'; url: null; error?: string }
+  | { state: 'IN_QUEUE' | 'IN_PROGRESS'; url: null }
+  | { state: 'UNKNOWN'; url: null; error: string };
+
+/** Single /status/{id} probe for the recovery sweeper. Never throws for provider-side conditions. */
+export async function getJobStatus(baseUrl: string | null | undefined, credential: string | null, jobId: string): Promise<RunpodStatusResult> {
+  let base: string;
+  try {
+    base = endpointBase(baseUrl);
+  } catch (err) {
+    return { state: 'UNKNOWN', url: null, error: (err as Error).message };
+  }
+  try {
+    const res = await runpodFetch(`${base}/status/${encodeURIComponent(jobId)}`, { headers: authHeaders(credential) });
+    const job = (await res.json()) as RunpodJob;
+    const status = (job.status ?? '').toUpperCase();
+    if (status === 'COMPLETED') return { state: 'COMPLETED', url: outputUrlFromRunpod(job.output), error: job.error };
+    if (status === 'FAILED' || status === 'CANCELLED' || status === 'TIMED_OUT') return { state: status, url: null, error: job.error };
+    if (status === 'IN_QUEUE' || status === 'IN_PROGRESS') return { state: status, url: null };
+    return { state: 'UNKNOWN', url: null, error: `unrecognised status ${String(job.status)}` };
+  } catch (err) {
+    return { state: 'UNKNOWN', url: null, error: (err as Error).message };
+  }
+}
+
+/**
+ * Best-effort POST /cancel/{id}. Documented to return immediately with the
+ * canceled status; edge-state response bodies are undocumented, so EVERY
+ * outcome is tolerated (404 / already-completed / network error) and never
+ * throws. A 200 proves cancellation was ACCEPTED, not that billing stopped.
+ */
+export async function cancelJob(baseUrl: string | null | undefined, credential: string | null, jobId: string): Promise<{ requested: boolean; detail?: string }> {
+  let base: string;
+  try {
+    base = endpointBase(baseUrl);
+  } catch (err) {
+    return { requested: false, detail: (err as Error).message };
+  }
+  try {
+    const res = await fetch(`${base}/cancel/${encodeURIComponent(jobId)}`, { method: 'POST', headers: authHeaders(credential) });
+    return { requested: res.ok, detail: `${res.status} ${res.statusText}` };
+  } catch (err) {
+    return { requested: false, detail: (err as Error).message };
+  }
+}
+
 export const runpodServerlessAdapter: ProviderAdapter = {
   async *streamChat(params: ChatParams, credential: string | null, signal?: AbortSignal): AsyncGenerator<ChatEvent> {
     const base = endpointBase(params.baseUrl);
@@ -116,6 +166,10 @@ export const runpodServerlessAdapter: ProviderAdapter = {
     const submitted = (await submit.json()) as RunpodJob;
     const jobId = submitted.id;
     if (!jobId) throw new GatewayError(502, 'RunPod did not return a job id for the render.');
+    // Defect D: AWAIT submission persistence — the provider can complete in
+    // seconds, and completion processing must never outrun the durable
+    // providerJobId write. A persistence failure propagates to the caller.
+    await req.onSubmitted?.(jobId);
 
     for (;;) {
       if (signal?.aborted) throw new GatewayError(499, ABORTED);
@@ -126,7 +180,7 @@ export const runpodServerlessAdapter: ProviderAdapter = {
       if (status === 'COMPLETED') {
         const url = outputUrlFromRunpod(job.output);
         if (!url) throw new GatewayError(502, 'The render finished but RunPod returned no output URL.');
-        return { url, kind: req.kind, note: 'Rendered on RunPod serverless.' };
+        return { url, kind: req.kind, note: 'Rendered on RunPod serverless.', providerJobId: jobId };
       }
       if (status === 'FAILED' || status === 'CANCELLED' || status === 'TIMED_OUT') {
         throw new GatewayError(502, job.error || `The render ${status.toLowerCase()} on RunPod serverless.`);

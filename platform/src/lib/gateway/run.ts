@@ -7,7 +7,9 @@ import { adapterForProvider } from '@/lib/gateway/registry';
 import { PLATFORM_SYSTEM_PROMPT } from '@/lib/gateway/system';
 import { buildContextBlock, withContext } from '@/lib/context';
 import { buildRenderSystemHint, intentFromMessages } from '@/lib/render-intent';
-import { GatewayError, messageText, type ChatMessage } from '@/lib/gateway/types';
+import { GatewayError, messageText, type ChatMessage, type ImageKind } from '@/lib/gateway/types';
+import { renderCostTokens } from '@/lib/gateway/render-pricing';
+import { NON_TERMINAL_RENDER_STATES, SETTLEABLE_RENDER_STATES, renderReservationAmount, settlementArithmetic } from '@/lib/gateway/render-states';
 
 type PlanRow = {
   id: string;
@@ -76,6 +78,8 @@ export async function preflight(opts: {
   isAdmin: boolean;
   modelSlug: string;
   messages: ChatMessage[];
+  /** Phase 0.4: render mode computes and returns the FULL maximum charge without reserving — the caller reserves together with the RenderJob insert. */
+  render?: boolean;
 }): Promise<GatewayCheck> {
   const plan = await resolvePlan(opts.userId);
   if (!plan) throw new GatewayError(503, 'No plan is configured. Ask the administrator to seed plans.');
@@ -118,7 +122,27 @@ export async function preflight(opts: {
     throw new GatewayError(402, 'Your token balance is exhausted. Upgrade your plan or ask the administrator for more tokens.');
   }
 
-  const wanted = promptTokens + 128;
+  // Phase 0.4: renders reserve the FULL maximum customer charge — the exact
+  // flat-fee charge (prompt + flat fee) — atomically before submission, so a
+  // successful render can never drive available negative and a user whose
+  // balance exactly covers the known charge is never rejected. Chat keeps the
+  // prompt+128 reservation and the settle-time true-up.
+  const flatFee = opts.render && (model.capability === 'image' || model.capability === 'video')
+    ? renderCostTokens(model.flatCostTokens, model.capability as ImageKind)
+    : 0;
+  // Defect F: flat-fee renders reserve the EXACT known charge (prompt + flat
+  // fee) — settlement bills prompt + flat fee, so adding a margin here would
+  // reject users whose balance covers the real charge. Chat keeps the
+  // prompt+128 reservation and its settle-time true-up.
+  const wanted = opts.render
+    ? renderReservationAmount(promptTokens, flatFee)
+    : promptTokens + 128;
+  if (opts.render) {
+    if (available < wanted) {
+      throw new GatewayError(402, `This render needs ${wanted.toLocaleString()} tokens (prompt + ${flatFee.toLocaleString()} render fee) but only ${available.toLocaleString()} are available. Top up or retry later.`);
+    }
+    return { reserve: BigInt(wanted), promptTokens, modelSlug: opts.modelSlug, plan };
+  }
   const want = Math.max(1, Math.min(wanted, available));
   const reserved = await prisma.tokenBalance.updateMany({
     where: { userId: opts.userId, available: { gte: want } },
@@ -146,6 +170,8 @@ export async function settle(opts: {
   modelId: string;
   messageId: string | null;
   latencyMs: number;
+  renderJobId?: string;
+  resultUrl?: string | null;
 }) {
   const { check, outcome } = opts;
   const actual = BigInt(outcome.promptTokens + outcome.completionTokens);
@@ -157,6 +183,11 @@ export async function settle(opts: {
         (outcome.promptTokens * Number(model.costPer1kInput) + outcome.completionTokens * Number(model.costPer1kOutput)) / 1000,
       ).toFixed(12)
     : '0';
+
+  if (opts.renderJobId) {
+    await settleRender({ ...opts, renderJobId: opts.renderJobId }, actual, reserve, cost);
+    return;
+  }
 
   const settlement = (messageId: string | null) =>
     prisma.$transaction(async (tx) => {
@@ -176,17 +207,26 @@ export async function settle(opts: {
       });
 
       await tx.tokenBalance.updateMany({ where: { userId: opts.userId }, data: { reserved: { decrement: reserve } } });
+      let billed = actual;
       if (actual > reserve) {
-        await tx.tokenBalance.updateMany({ where: { userId: opts.userId }, data: { available: { decrement: actual - reserve } } });
+        // Phase 0.4: floored at zero — a chat completion can no longer drive
+        // available negative. The unbilled excess is reflected in the ledger
+        // delta so balanceAfter stays truthful.
+        const cur = await tx.tokenBalance.findUnique({ where: { userId: opts.userId } });
+        const dec = cur ? BigInt(Math.min(Number(actual - reserve), Math.max(0, Number(cur.available)))) : BigInt(0);
+        billed = reserve + dec;
+        if (dec > BigInt(0)) {
+          await tx.tokenBalance.updateMany({ where: { userId: opts.userId }, data: { available: { decrement: dec } } });
+        }
       } else if (actual < reserve) {
         await tx.tokenBalance.updateMany({ where: { userId: opts.userId }, data: { available: { increment: reserve - actual } } });
       }
-      await tx.tokenBalance.updateMany({ where: { userId: opts.userId }, data: { lifetimeUsed: { increment: actual } } });
+      await tx.tokenBalance.updateMany({ where: { userId: opts.userId }, data: { lifetimeUsed: { increment: billed } } });
       const after = await tx.tokenBalance.findUnique({ where: { userId: opts.userId } });
       await tx.tokenLedger.create({
         data: {
           userId: opts.userId,
-          delta: -actual,
+          delta: -billed,
           reason: 'message_usage',
           referenceId: opts.usageRecordId,
           balanceAfter: after?.available ?? BigInt(0),
@@ -195,8 +235,8 @@ export async function settle(opts: {
       await tx.rateLimit
         .upsert({
           where: { userId_minuteKey: { userId: opts.userId, minuteKey: minuteKey() } },
-          create: { userId: opts.userId, minuteKey: minuteKey(), requests: 1, tokens: Number(actual) },
-          update: { requests: { increment: 1 }, tokens: { increment: Number(actual) } },
+          create: { userId: opts.userId, minuteKey: minuteKey(), requests: 1, tokens: Number(billed) },
+          update: { requests: { increment: 1 }, tokens: { increment: Number(billed) } },
         })
         .catch(() => undefined);
     });
@@ -204,7 +244,18 @@ export async function settle(opts: {
   try {
     await settlement(opts.messageId);
   } catch {
-    await settlement(null);
+    // Phase 0.4: the old `settlement(null)` fallback double-wrote whenever the
+    // first transaction had committed but its acknowledgement was lost (the
+    // null messageId bypassed the UsageRecord.messageId unique index). The
+    // retry now re-runs the SAME settlement with the SAME idempotency key: if
+    // the first attempt committed, the TokenLedger unique index
+    // (userId, 'message_usage', usageRecordId) fails inside the retry
+    // transaction and the whole retry rolls back — exactly-once.
+    try {
+      await settlement(opts.messageId);
+    } catch (retryErr) {
+      if (!isUniqueViolation(retryErr)) throw retryErr;
+    }
   }
 
   if (actual > reserve) {
@@ -223,19 +274,197 @@ export async function settle(opts: {
   }
 }
 
-export function creditTokens(userId: string, amount: number, reason: string, referenceId?: string) {
-  return prisma.$transaction(async (tx) => {
-    await tx.tokenBalance.upsert({
-      where: { userId },
-      create: { userId, available: BigInt(amount) },
-      update: { available: { increment: BigInt(amount) } },
+function isUniqueViolation(err: unknown): boolean {
+  return typeof err === 'object' && err !== null && (err as { code?: string }).code === 'P2002';
+}
+
+/**
+ * Phase 0.4 — exactly-once render settlement.
+ *
+ * One atomic transaction whose FIRST statement is a terminal compare-and-set
+ * on RenderJob.status. The CAS is the claim: if another worker already settled
+ * (including a commit-ack-loss retry), the CAS matches 0 rows, the transaction
+ * aborts before any write, and the committed outcome is read and returned.
+ * The charge is clamped to the reservation (settlementArithmetic), so the
+ * balance moves can never drive available negative and no tokens beyond the
+ * reservation are ever charged silently.
+ */
+async function settleRender(
+  opts: {
+    userId: string;
+    check: GatewayCheck;
+    outcome: StreamOutcome;
+    modelId: string;
+    messageId: string | null;
+    latencyMs: number;
+    renderJobId: string;
+    resultUrl?: string | null;
+  },
+  actual: bigint,
+  reserve: bigint,
+  cost: string,
+) {
+  const arith = settlementArithmetic(Number(reserve), Number(actual));
+  const charge = BigInt(arith.charge);
+  const release = BigInt(arith.release);
+
+  const claimed = await prisma.$transaction(async (tx) => {
+    const claim = await tx.renderJob.updateMany({
+      where: { id: opts.renderJobId, status: { in: [...SETTLEABLE_RENDER_STATES] } },
+      data: {
+        status: 'settled',
+        settledAt: new Date(),
+        ...(opts.resultUrl ? { resultUrl: opts.resultUrl } : {}),
+        ...(arith.clamped ? { errorReason: 'charge_clamped_to_reservation' } : {}),
+      },
     });
-    const bal = await tx.tokenBalance.findUniqueOrThrow({ where: { userId } });
+    if (claim.count === 0) return false;
+
+    await tx.usageRecord.create({
+      data: {
+        id: opts.renderJobId,
+        userId: opts.userId,
+        modelId: opts.modelId,
+        modelSlug: opts.check.modelSlug,
+        messageId: opts.messageId,
+        promptTokens: opts.outcome.promptTokens,
+        completionTokens: opts.outcome.completionTokens,
+        totalTokens: opts.outcome.promptTokens + opts.outcome.completionTokens,
+        cost,
+        status: opts.outcome.status,
+        latencyMs: opts.latencyMs,
+      },
+    });
+    await tx.tokenBalance.updateMany({
+      where: { userId: opts.userId },
+      data: { reserved: { decrement: reserve }, available: { increment: release } },
+    });
+    await tx.tokenBalance.updateMany({ where: { userId: opts.userId }, data: { lifetimeUsed: { increment: charge } } });
+    const after = await tx.tokenBalance.findUnique({ where: { userId: opts.userId } });
     await tx.tokenLedger.create({
-      data: { userId, delta: BigInt(amount), reason, referenceId, balanceAfter: bal.available },
+      data: {
+        userId: opts.userId,
+        delta: -charge,
+        reason: 'message_usage',
+        referenceId: opts.renderJobId,
+        balanceAfter: after?.available ?? BigInt(0),
+      },
     });
-    return bal;
+    await tx.rateLimit
+      .upsert({
+        where: { userId_minuteKey: { userId: opts.userId, minuteKey: minuteKey() } },
+        create: { userId: opts.userId, minuteKey: minuteKey(), requests: 1, tokens: arith.charge },
+        update: { requests: { increment: 1 }, tokens: { increment: arith.charge } },
+      })
+      .catch(() => undefined);
+    return true;
   });
+
+  if (!claimed) {
+    // Defect A: the durable RenderJob financial state is the AUTHORITY for
+    // idempotency — a UsageRecord also exists after release (the parity row),
+    // so its mere presence previously masked a settle-after-release as
+    // "success". Idempotent success is ONLY safe when the job is already
+    // 'settled' (commit-ack loss / concurrent settle) AND the committed
+    // settlement is verified. Any other state (released, completed_late,
+    // needs_review…) is a hard error — never a silent success, never a second
+    // charge or refund.
+    const job = await prisma.renderJob.findUnique({
+      where: { id: opts.renderJobId },
+      select: { status: true },
+    });
+    if (!job || job.status !== 'settled') {
+      throw new Error(
+        `[render-settle] RenderJob ${opts.renderJobId} was not in a settleable state (status=${job?.status ?? 'missing'})`,
+      );
+    }
+    const existing = await prisma.usageRecord.findUnique({ where: { id: opts.renderJobId } });
+    if (!existing) {
+      throw new Error(
+        `[render-settle] RenderJob ${opts.renderJobId} reports settled but has no committed UsageRecord`,
+      );
+    }
+  }
+}
+
+/**
+ * Phase 0.4 — exactly-once render reservation release.
+ * CAS from any non-terminal state to 'released', then returns the FULL
+ * reservation in the same transaction. A late provider completion finds the
+ * job terminal and can never settle it (INV-2). Also records the parity
+ * UsageRecord (status error/aborted, zero cost) so UsageRecord keeps its
+ * "one per gateway request" telemetry semantics.
+ */
+export async function releaseRenderReservation(
+  userId: string,
+  renderJobId: string,
+  reason: string,
+  outcomeStatus: 'error' | 'aborted' = 'error',
+) {
+  const job = await prisma.renderJob.findUnique({ where: { id: renderJobId } });
+  if (!job) return { released: false, reason: 'not_found' };
+  const reserve = BigInt(job.reservationAmount);
+
+  const claimed = await prisma.$transaction(async (tx) => {
+    const claim = await tx.renderJob.updateMany({
+      where: { id: renderJobId, status: { in: [...NON_TERMINAL_RENDER_STATES] } },
+      data: { status: 'released', errorReason: reason },
+    });
+    if (claim.count === 0) return false;
+
+    const existingUsage = await tx.usageRecord.findUnique({ where: { id: renderJobId } });
+    if (!existingUsage) {
+      await tx.usageRecord.create({
+        data: {
+          id: renderJobId,
+          userId,
+          modelSlug: job.modelSlug,
+          messageId: job.messageId,
+          promptTokens: 0,
+          completionTokens: 0,
+          totalTokens: 0,
+          cost: '0',
+          status: outcomeStatus,
+          latencyMs: 0,
+        },
+      });
+    }
+
+    await tx.tokenBalance.updateMany({
+      where: { userId },
+      data: { reserved: { decrement: reserve }, available: { increment: reserve } },
+    });
+    const after = await tx.tokenBalance.findUnique({ where: { userId } });
+    await tx.tokenLedger.create({
+      data: { userId, delta: BigInt(0), reason: 'render_release', referenceId: renderJobId, balanceAfter: after?.available ?? BigInt(0) },
+    }).catch(() => undefined);
+    return true;
+  });
+  return { released: claimed, reason: claimed ? 'ok' : 'already_terminal' };
+}
+
+/** Phase 0.4: credit inside a caller-managed transaction (payment + credit atomic). */
+export async function creditTokensInTx(
+  tx: Prisma.TransactionClient,
+  userId: string,
+  amount: number,
+  reason: string,
+  referenceId?: string,
+) {
+  await tx.tokenBalance.upsert({
+    where: { userId },
+    create: { userId, available: BigInt(amount) },
+    update: { available: { increment: BigInt(amount) } },
+  });
+  const bal = await tx.tokenBalance.findUniqueOrThrow({ where: { userId } });
+  await tx.tokenLedger.create({
+    data: { userId, delta: BigInt(amount), reason, referenceId, balanceAfter: bal.available },
+  });
+  return bal;
+}
+
+export function creditTokens(userId: string, amount: number, reason: string, referenceId?: string) {
+  return prisma.$transaction(async (tx) => creditTokensInTx(tx, userId, amount, reason, referenceId));
 }
 
 export type RunResult = { conversationId: string | null };

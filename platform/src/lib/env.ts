@@ -24,5 +24,7 @@ export const env = {
   whatsappDisplayNumber: process.env.WHATSAPP_DISPLAY_NUMBER ?? '',   // human-readable, e.g. '+91 90000 00000'
   whatsappTemplateName: process.env.WHATSAPP_TEMPLATE_NAME ?? '',     // optional; needed outside the 24h window
   whatsappTemplateLang: process.env.WHATSAPP_TEMPLATE_LANG ?? 'en',
+  // Phase 0.4: shared secret for the authenticated scheduled recovery endpoint.
+  reconcileSecret: process.env.RECONCILE_SECRET ?? '',
   isProd: process.env.NODE_ENV === 'production',
 };

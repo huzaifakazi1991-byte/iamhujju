@@ -4,6 +4,20 @@ const FX_API = 'https://open.er-api.com/v6/latest/USD';
 
 type Mod = typeof import('@/lib/fx');
 
+// Isolation: the PlatformSetting cache (fx_usd_inr) must NEVER reach a real
+// database in tests — a rate persisted by an earlier run (test suite, app, or
+// a previous CI run sharing the database) would otherwise be served as "fresh"
+// and make these assertions depend on live external state. vi.hoisted keeps
+// the same mock instances alive across vi.resetModules() in freshFx().
+const platformSetting = vi.hoisted(() => ({
+  findUnique: vi.fn(async () => null),
+  upsert: vi.fn(async () => null),
+}));
+
+vi.mock('@/lib/db', () => ({
+  prisma: { platformSetting },
+}));
+
 async function freshFx(): Promise<Mod> {
   vi.resetModules();
   return import('@/lib/fx');
@@ -21,6 +35,8 @@ const LIVE_PAYLOAD = {
 
 beforeEach(() => {
   vi.stubEnv('RAZORPAY_USD_TO_INR', '');
+  platformSetting.findUnique.mockReset();
+  platformSetting.upsert.mockReset();
 });
 
 afterEach(() => {
@@ -61,6 +77,24 @@ describe('getFxRate', () => {
     vi.stubGlobal('fetch', vi.fn(async () => { throw new Error('network down'); }));
     const second = await fx.getFxRate(true);
     expect(second.rate).toBe(first.rate);
+  });
+
+  it('serves a fresh rate cached in PlatformSetting without calling the API', async () => {
+    const stored = {
+      key: 'fx_usd_inr',
+      value: {
+        rate: 94.25,
+        source: 'open.er-api.com (mid-market, daily refresh)',
+        fetchedAt: new Date().toISOString(),
+        nextUpdateAt: new Date(Date.now() + 60_000).toISOString(),
+      },
+    };
+    platformSetting.findUnique.mockResolvedValue(stored as never);
+    const fx = await freshFx();
+    stubFetch({ rates: { INR: 999.99 } });
+    const rate = await fx.getFxRate();
+    expect(rate.rate).toBe(94.25);
+    expect(new Date(stored.value.nextUpdateAt).getTime()).toBeGreaterThan(Date.now());
   });
 });
 

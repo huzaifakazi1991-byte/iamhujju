@@ -78,11 +78,17 @@ async def persist_output(client: "httpx.AsyncClient", view_url: str, filename: s
     res.raise_for_status()
     ext = os.path.splitext(filename)[1].lstrip(".").lower() or "bin"
     key = f"renders/{time.strftime('%Y/%m/%d')}/{job.id}-{job.model}.{ext}"
+    # Paid renders must only ever return a DURABLE storage URL. If the upload
+    # fails we do NOT fall back to the ephemeral ComfyUI view URL (it dies with
+    # the worker): the raised error fails the job, the platform observes a
+    # FAILED status and releases the customer's reservation for a safe retry.
+    # One retry in case of a transient storage blip.
     try:
         return await asyncio.to_thread(upload_to_s3, key, res.content, CONTENT_TYPES.get(ext, "application/octet-stream"))
     except Exception as err:
-        print(f"[worker] S3 upload failed, falling back to ComfyUI URL: {err}")
-        return view_url
+        print(f"[worker] S3 upload failed, retrying once: {err}")
+        await asyncio.sleep(2)
+        return await asyncio.to_thread(upload_to_s3, key, res.content, CONTENT_TYPES.get(ext, "application/octet-stream"))
 
 
 class GenerateBody(BaseModel):
