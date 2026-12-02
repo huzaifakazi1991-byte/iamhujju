@@ -4,7 +4,7 @@ import { billingUsdPerInr } from '@/lib/fx';
 import { FLAT_COST } from '@/lib/gateway/render-pricing';
 import type { ImageKind } from '@/lib/gateway/types';
 import { TOPUP_PACKS } from '@/lib/topup';
-import { getProviderCostRates, setProviderCostRates } from '@/lib/gpu-cost';
+import { getProviderCostRates, getStorageEgressCosts, setProviderCostRates, STORAGE_COST } from '@/lib/gpu-cost';
 
 type Row = {
   provider: string;
@@ -91,11 +91,14 @@ export async function GET(req: Request) {
       { renders: 0, completed: 0, costInr: 0, revenueInr: 0 },
     );
 
+    const storage = await getStorageEgressCosts(days, usdPerInr);
+
     return ok({
       days,
       usdPerInr,
       tokenValueInr: tokenInr,
       tokenValueBasis: `cheapest top-up pack (${(tokenInr * 1000).toFixed(2)} ₹/1,000 tokens)`,
+      storage: { ...storage, providerLabel: STORAGE_COST.providerLabel, freeStorageGb: STORAGE_COST.freeStorageGb, freeEgressGb: STORAGE_COST.freeEgressGb, usdPerGbMonth: STORAGE_COST.usdPerGbMonth, usdPerGbEgress: STORAGE_COST.usdPerGbEgress },
       providers,
       totals: {
         ...totals,
