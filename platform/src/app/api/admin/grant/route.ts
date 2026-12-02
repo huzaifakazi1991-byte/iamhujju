@@ -34,14 +34,20 @@ export async function POST(req: Request) {
     if (delta === 0) return ok({ available: current, unchanged: true });
 
     const action = delta >= 0 ? 'grant_tokens' : 'reduce_tokens';
-    const balance = await creditTokens(userId, delta, action, admin.id);
+    // Ledger keys are unique per (user, reason, referenceId): a fixed referenceId
+    // (e.g. the admin's user id) would make the SECOND admin action for the same
+    // user fail with P2002. Each action therefore gets its own event id, which
+    // also keeps the acting admin traceable from the ledger row itself.
+    const eventId = crypto.randomUUID();
+    const referenceId = `adm:${admin.id}:${eventId}`;
+    const balance = await creditTokens(userId, delta, action, referenceId);
     await prisma.adminAction.create({
       data: {
         adminId: admin.id,
         action,
         targetType: 'user',
         targetId: userId,
-        details: { delta, requestedDelta: amount ?? null, setTo: setTo ?? null },
+        details: { eventId, delta, requestedDelta: amount ?? null, setTo: setTo ?? null },
       },
     });
     return ok({ available: Number(balance.available) });
