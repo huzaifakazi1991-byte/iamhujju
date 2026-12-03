@@ -43,7 +43,8 @@ const ROADMAP = [
   { title: 'Signed webhooks for media jobs', body: 'Get notified when an async image/video job completes instead of polling.' },
   { title: 'Model aliases', body: 'Stable aliases like chat.best / chat.cheap so you can integrate once while we re-balance providers behind the scenes.' },
   { title: 'Routing modes per key', body: 'Choose lowest-cost, lowest-latency, or best-quality routing behaviour per API key.' },
-  { title: 'Media REST API', body: 'Submit and manage image/video jobs over the same Bearer-key API as chat.' },
+  { title: 'Upstream provider expansion', body: 'fal.ai is wired into the gateway router first (FLUX Pro, Kling, Minimax/Hailuo, Luma and more), adding high-demand models without touching our GPU infrastructure. Replicate follows.' },
+  { title: 'Ecosystem plugins', body: 'An n8n community node for no-code automation and a ComfyUI custom node so AI artists can run our cloud models inside local node graphs.' },
 ];
 
 export default function ProductPage() {

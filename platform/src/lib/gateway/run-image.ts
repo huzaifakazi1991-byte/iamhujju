@@ -3,6 +3,7 @@ import { preflight, settle, releaseRenderReservation, resolvePlan } from '@/lib/
 import { adapterForProvider } from '@/lib/gateway/registry';
 import { decryptSecret } from '@/lib/crypto';
 import { getJobStatus, cancelJob } from '@/lib/gateway/runpod-serverless';
+import { cancelFalJob } from '@/lib/gateway/fal';
 import { casGuard, parseStorageKey, requestFingerprintOf } from '@/lib/gateway/render-states';
 import { GatewayError, type ImageKind } from '@/lib/gateway/types';
 import { nowUtcDayStart } from '@/lib/tokens';
@@ -438,9 +439,16 @@ export async function executeImageRun(opts: {
         // cancel_requested, best-effort /cancel, and let the sweeper resolve.
         try {
           await casRenderJob(renderJobId, 'cancel_requested', { errorReason: 'platform_timeout' });
-          void cancelJob(model.Provider.baseUrl, credential, submittedJobId).then(() => {
-            void pollCancelledJob(renderJobId, submittedJobId!, model.Provider.baseUrl, credential).catch(() => undefined);
-          });
+          const providerKind = (model.Provider.kind || model.Provider.name).trim().toLowerCase();
+          if (providerKind === 'fal' || providerKind === 'fal.ai') {
+            // Best-effort PUT {cancel_url}; the recovery sweep owns follow-up
+            // polling via the fal status contract.
+            void cancelFalJob(model.Provider.baseUrl, credential, submittedJobId, model.slug);
+          } else {
+            void cancelJob(model.Provider.baseUrl, credential, submittedJobId).then(() => {
+              void pollCancelledJob(renderJobId, submittedJobId!, model.Provider.baseUrl, credential).catch(() => undefined);
+            });
+          }
           const text = 'Render timed out — the GPU took longer than the allowed window. You have not been charged; the render is being reconciled.';
           await prisma.message.update({ where: { id: assistantMsgId }, data: { content: text } }).catch(() => undefined);
         } catch (err) {

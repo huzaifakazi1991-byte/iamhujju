@@ -80,6 +80,36 @@ data: [DONE]`,
   },
 ];
 
+const MEDIA_REST_TABS: CodeTab[] = [
+  {
+    label: 'Submit',
+    code: `curl -X POST https://iamhujju.com/api/v1/media/jobs \\
+  -H "Authorization: Bearer $IAMHUJJU_API_KEY" \\
+  -H "Content-Type: application/json" \\
+  -d '{"model":"flux-schnell","prompt":"A serene mountain lake at dawn"}'`,
+  },
+  {
+    label: 'Poll',
+    code: `curl https://iamhujju.com/api/v1/media/jobs/ur_YOUR_JOB_ID \\
+  -H "Authorization: Bearer $IAMHUJJU_API_KEY"`,
+  },
+  {
+    label: 'Response',
+    code: `{
+  "id": "ur_1764xxxxxxxx_xxxxxx",
+  "object": "media_job",
+  "status": "completed",
+  "model": "flux-schnell",
+  "kind": "image",
+  "result_url": "https://...supabase.co/.../render.png",
+  "error": null,
+  "provider_job_id": "...",
+  "created_at": "2026-12-02T12:00:00.000Z",
+  "updated_at": "2026-12-02T12:00:14.000Z"
+}`,
+  },
+];
+
 const EXAMPLES_TABS: CodeTab[] = [
   {
     label: 'Python (OpenAI SDK)',
@@ -220,10 +250,19 @@ export default function DocsPage() {
                 <h2 className="text-h2">Image &amp; Video</h2>
                 <div className="text-body-soft mt-4 flex flex-col gap-3 leading-relaxed">
                   <p>
-                    Image and video generation runs as <span className="font-semibold">async jobs on our own GPUs</span> (RunPod-hosted
-                    workers with FLUX.1 Schnell for images and Wan 2.2 for video). Today you submit and track jobs from the{' '}
-                    <Link href="/playground" className="font-semibold text-leaf-deep hover:underline dark:text-leaf">Playground</Link>;
-                    a Bearer-key REST API for media jobs is on the <Link href="/product" className="font-semibold text-leaf-deep hover:underline dark:text-leaf">roadmap</Link>.
+                    Image and video generation runs as <span className="font-semibold">async jobs</span> on our GPUs (RunPod-hosted
+                    workers with FLUX.1 Schnell for images and Wan 2.2 for video), with upstream providers such as fal.ai
+                    joining the catalog. Submit jobs from the{' '}
+                    <Link href="/playground" className="font-semibold text-leaf-deep hover:underline dark:text-leaf">Playground</Link>{' '}
+                    or over the Bearer-key REST API:
+                  </p>
+                  <CodeTabs tabs={MEDIA_REST_TABS} />
+                  <p>
+                    Poll <code className="rounded bg-black/6 px-1.5 py-0.5 font-mono text-xs dark:bg-white/10">GET /api/v1/media/jobs/{'{id}'}</code> until
+                    <code className="mx-1 rounded bg-black/6 px-1.5 py-0.5 font-mono text-xs dark:bg-white/10">status</code> is
+                    <span className="font-semibold"> completed</span> and read <code className="rounded bg-black/6 px-1.5 py-0.5 font-mono text-xs dark:bg-white/10">result_url</code>.
+                    Statuses: <span className="font-mono text-xs">queued → running → completed | failed</span> (plus <span className="font-mono text-xs">reconciling</span> while the platform resolves an ambiguous provider outcome). Full details in the{' '}
+                    <Link href="/docs/api" className="font-semibold text-leaf-deep hover:underline dark:text-leaf">interactive API reference</Link>.
                   </p>
                   <p><span className="font-semibold">Pricing is flat:</span> 1,000 tokens per successful image, 8,000 tokens per successful video — regardless of prompt length.</p>
                   <p><span className="font-semibold">Failed renders never cost you anything:</span> tokens are reserved when the job starts and released automatically if the render fails.</p>
@@ -309,7 +348,7 @@ export default function DocsPage() {
               <GlassCard className="p-7">
                 <h2 className="text-h2">Need something not documented?</h2>
                 <p className="text-body-soft mt-3 leading-relaxed">
-                  Signed webhooks, model aliases, routing modes, and a media REST API are on the <Link href="/product" className="font-semibold text-leaf-deep hover:underline dark:text-leaf">roadmap</Link>.
+                  Signed webhooks, model aliases, and routing modes are on the <Link href="/product" className="font-semibold text-leaf-deep hover:underline dark:text-leaf">roadmap</Link>.
                   For anything else — enterprise quotas, invoice billing, custom models — email{' '}
                   <a href="mailto:huzaifakazi1991@gmail.com" className="font-semibold text-leaf-deep hover:underline dark:text-leaf">huzaifakazi1991@gmail.com</a>.
                 </p>
