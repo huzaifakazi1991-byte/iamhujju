@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { chatSchema, conversationTruncateSchema, keyCreateSchema, providerCreateSchema, signupSchema } from '@/lib/validation';
+import { chatSchema, conversationTruncateSchema, keyCreateSchema, modelUpsertSchema, providerCreateSchema, signupSchema } from '@/lib/validation';
 
 describe('validation', () => {
   it('accepts a valid signup', () => {
@@ -49,5 +49,55 @@ describe('validation', () => {
   it('validates api key names', () => {
     expect(keyCreateSchema.safeParse({ name: 'prod' }).success).toBe(true);
     expect(keyCreateSchema.safeParse({ name: '' }).success).toBe(false);
+  });
+
+  const modelBase = {
+    providerId: 'prov_1',
+    slug: 'test-model',
+    displayName: 'Test Model',
+  };
+
+  it('accepts a model with all three benchmark scores', () => {
+    const r = modelUpsertSchema.safeParse({
+      ...modelBase,
+      reliabilityScore: 99,
+      speedScore: 87,
+      intelligenceScore: 42,
+    });
+    expect(r.success).toBe(true);
+    if (r.success) {
+      expect(r.data.reliabilityScore).toBe(99);
+      expect(r.data.speedScore).toBe(87);
+      expect(r.data.intelligenceScore).toBe(42);
+    }
+  });
+
+  it('defaults missing benchmark scores to null (no data)', () => {
+    const r = modelUpsertSchema.safeParse(modelBase);
+    expect(r.success).toBe(true);
+    if (r.success) {
+      expect(r.data.reliabilityScore).toBeNull();
+      expect(r.data.speedScore).toBeNull();
+      expect(r.data.intelligenceScore).toBeNull();
+    }
+  });
+
+  it('accepts explicit null scores and the 0/100 boundaries', () => {
+    expect(modelUpsertSchema.safeParse({ ...modelBase, reliabilityScore: null, speedScore: null, intelligenceScore: null }).success).toBe(true);
+    expect(modelUpsertSchema.safeParse({ ...modelBase, reliabilityScore: 0 }).success).toBe(true);
+    expect(modelUpsertSchema.safeParse({ ...modelBase, intelligenceScore: 100 }).success).toBe(true);
+  });
+
+  it('rejects out-of-range or non-integer scores', () => {
+    expect(modelUpsertSchema.safeParse({ ...modelBase, reliabilityScore: 101 }).success).toBe(false);
+    expect(modelUpsertSchema.safeParse({ ...modelBase, speedScore: -1 }).success).toBe(false);
+    expect(modelUpsertSchema.safeParse({ ...modelBase, intelligenceScore: 0.5 }).success).toBe(false);
+    expect(modelUpsertSchema.safeParse({ ...modelBase, reliabilityScore: 'high' }).success).toBe(false);
+  });
+
+  it('accepts agent and embedding capabilities but rejects unknown ones', () => {
+    expect(modelUpsertSchema.safeParse({ ...modelBase, capability: 'agent' }).success).toBe(true);
+    expect(modelUpsertSchema.safeParse({ ...modelBase, capability: 'embedding' }).success).toBe(true);
+    expect(modelUpsertSchema.safeParse({ ...modelBase, capability: 'whisper' }).success).toBe(false);
   });
 });
