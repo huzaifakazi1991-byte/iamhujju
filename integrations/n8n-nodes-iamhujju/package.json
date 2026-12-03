@@ -1,0 +1,45 @@
+{
+  "name": "n8n-nodes-iamhujju",
+  "version": "0.1.0",
+  "description": "n8n community nodes for the IamHujju AI gateway: OpenAI-compatible chat plus async image and video generation jobs.",
+  "license": "MIT",
+  "homepage": "https://iamhujju.com",
+  "keywords": [
+    "n8n-community-node-package",
+    "n8n",
+    "iamhujju",
+    "ai",
+    "llm",
+    "image-generation",
+    "video-generation"
+  ],
+  "author": {
+    "name": "IamHujju",
+    "url": "https://iamhujju.com"
+  },
+  "files": [
+    "dist"
+  ],
+  "main": "dist/index.js",
+  "scripts": {
+    "build": "tsc && node -e \"require('fs').copyFileSync('nodes/IamHujju/iamhujju.svg','dist/nodes/IamHujju/iamhujju.svg')\"",
+    "dev": "tsc --watch"
+  },
+  "n8n": {
+    "n8nNodesApiVersion": 1,
+    "credentials": [
+      "dist/credentials/IamHujjuApi.credentials.js"
+    ],
+    "nodes": [
+      "dist/nodes/IamHujju/IamHujju.node.js"
+    ]
+  },
+  "peerDependencies": {
+    "n8n-workflow": "*"
+  },
+  "devDependencies": {
+    "@types/node": "^22.10.0",
+    "n8n-workflow": "^1.60.0",
+    "typescript": "^5.6.3"
+  }
+}
