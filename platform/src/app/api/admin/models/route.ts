@@ -1,42 +1,22 @@
 import { prisma } from '@/lib/db';
 import { handleError, ok, requireAdmin, readJson, fail } from '@/lib/api';
 import { modelUpsertSchema } from '@/lib/validation';
+import { computeUsageStats24h, emptyStats } from '@/lib/model-status';
 
 export async function GET() {
   try {
     await requireAdmin();
-    const since = new Date(Date.now() - 24 * 60 * 60 * 1000);
-    const [models, usage] = await Promise.all([
+    const [models, statsByModel] = await Promise.all([
       prisma.model.findMany({
         include: { Provider: { select: { name: true, enabled: true, lastTestAt: true, lastTestOk: true, lastTestDetail: true } } },
         orderBy: [{ displayOrder: 'asc' }, { displayName: 'asc' }],
       }),
-      prisma.usageRecord.groupBy({
-        by: ['modelId', 'status'],
-        where: { createdAt: { gte: since }, modelId: { not: null } },
-        _count: { _all: true },
-        _sum: { totalTokens: true },
-        _avg: { latencyMs: true },
-      }),
+      computeUsageStats24h(),
     ]);
-
-    const statsByModel = new Map<string, { requests24h: number; tokens24h: number; errors24h: number; latencySum: number; latencyCount: number }>();
-    for (const row of usage) {
-      if (row.modelId === null) continue;
-      const s = statsByModel.get(row.modelId) ?? { requests24h: 0, tokens24h: 0, errors24h: 0, latencySum: 0, latencyCount: 0 };
-      s.requests24h += row._count._all;
-      s.tokens24h += Number(row._sum.totalTokens ?? 0);
-      if (row.status === 'error') s.errors24h += row._count._all;
-      if (row._avg.latencyMs != null) {
-        s.latencySum += row._avg.latencyMs * row._count._all;
-        s.latencyCount += row._count._all;
-      }
-      statsByModel.set(row.modelId, s);
-    }
 
     return ok({
       models: models.map((m) => {
-        const s = statsByModel.get(m.id);
+        const s = statsByModel.get(m.id) ?? emptyStats();
         return {
           ...m,
           providerName: m.Provider.name,
@@ -47,10 +27,10 @@ export async function GET() {
             lastTestDetail: m.Provider.lastTestDetail,
           },
           stats: {
-            requests24h: s?.requests24h ?? 0,
-            tokens24h: s?.tokens24h ?? 0,
-            errors24h: s?.errors24h ?? 0,
-            avgLatencyMs: s && s.latencyCount > 0 ? Math.round(s.latencySum / s.latencyCount) : null,
+            requests24h: s.requests24h,
+            tokens24h: s.tokens24h,
+            errors24h: s.errors24h,
+            avgLatencyMs: s.avgLatencyMs,
           },
         };
       }),
