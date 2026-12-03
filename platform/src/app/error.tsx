@@ -2,7 +2,7 @@
 
 import { useEffect } from 'react';
 import Link from 'next/link';
-import { LeafMark } from '@/components/ui/logo';
+import { HMark } from '@/components/ui/logo';
 
 export default function GlobalError({ error, reset }: { error: Error & { digest?: string }; reset: () => void }) {
   useEffect(() => {
@@ -12,7 +12,7 @@ export default function GlobalError({ error, reset }: { error: Error & { digest?
   return (
     <main className="hero-glow flex min-h-screen items-center justify-center px-4 py-16 sm:px-6">
       <div className="glass-strong mx-auto max-w-md rounded-[1.5rem] p-10 text-center">
-        <LeafMark className="mx-auto mb-6 h-14 w-14" />
+        <HMark className="mx-auto mb-6 h-14 w-14" />
         <p className="text-caption">Something went wrong</p>
         <h1 className="text-h2 mt-2">A branch snapped.</h1>
         <p className="text-body-soft mx-auto mt-3 max-w-sm text-sm leading-relaxed">

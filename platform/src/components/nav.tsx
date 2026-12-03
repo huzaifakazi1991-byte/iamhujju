@@ -87,13 +87,20 @@ export function Nav() {
   }
 
   const links = [
-    { href: '/#about', label: 'About' },
-    { href: '/#gallery', label: 'Gallery' },
-    { href: '/playground', label: 'Playground' },
+    { href: '/product', label: 'Product' },
+    { href: '/models', label: 'Models' },
     { href: '/pricing', label: 'Pricing' },
-    { href: '/dashboard', label: 'Dashboard' },
-    { href: '/messages', label: 'Messages' },
-    { href: '/keys', label: 'API keys' },
+    { href: '/docs', label: 'Docs' },
+    { href: '/status', label: 'Status' },
+    ...(me
+      ? [
+          { href: '/playground', label: 'Playground' },
+          { href: '/dashboard', label: 'Dashboard' },
+          { href: '/messages', label: 'Messages' },
+          { href: '/keys', label: 'API Keys' },
+          { href: '/billing', label: 'Billing' },
+        ]
+      : []),
   ];
 
   return (
@@ -154,7 +161,7 @@ export function Nav() {
           ) : loaded ? (
             <>
               <Link href="/login" className="btn-ghost shrink-0 whitespace-nowrap px-4 py-1.5 text-sm">Sign in</Link>
-              <Link href="/signup" className="btn-leaf shrink-0 whitespace-nowrap px-4 py-1.5 text-sm">Sign up</Link>
+              <Link href="/signup" className="btn-leaf shrink-0 whitespace-nowrap px-4 py-1.5 text-sm">Get API key</Link>
             </>
           ) : null}
         </div>
@@ -202,7 +209,7 @@ export function Nav() {
               ) : (
                 <>
                   <Link href="/login" className="btn-ghost flex-1 px-4 py-2 text-center text-sm">Sign in</Link>
-                  <Link href="/signup" className="btn-leaf flex-1 px-4 py-2 text-center text-sm">Sign up</Link>
+                  <Link href="/signup" className="btn-leaf flex-1 px-4 py-2 text-center text-sm">Get API key</Link>
                 </>
               )}
               <button onClick={toggleTheme} aria-label="Toggle dark mode" className="btn-ghost px-3 py-2 text-sm">{dark ? <SunIcon /> : <MoonIcon />}</button>

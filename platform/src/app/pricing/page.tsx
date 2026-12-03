@@ -5,6 +5,7 @@ import { GlassCard } from '@/components/ui/glass';
 import { getSessionClaims } from '@/lib/session';
 import { resolvePlan } from '@/lib/gateway/run';
 import { PLAN_FACTS, YEARLY_DISCOUNT, formatInrRupees, formatTokens } from '@/lib/plans';
+import { TOPUP_PACKS } from '@/lib/topup';
 import { getFxRate } from '@/lib/fx';
 
 export const dynamic = 'force-dynamic';
@@ -112,6 +113,63 @@ export default async function PricingPage() {
               </LandingMotion>
             ))}
           </div>
+
+          <section className="mt-20">
+            <h2 className="text-h2 text-center">How tokens are spent</h2>
+            <p className="text-body-soft mx-auto mt-3 max-w-2xl text-center">
+              One balance for every modality. You always see the amount payable before confirming a payment.
+            </p>
+            <div className="mt-8 grid gap-5 sm:grid-cols-3">
+              {[
+                { icon: '💬', title: 'Chat', body: 'Billed per token — input and output are metered per request against your balance.' },
+                { icon: '🖼️', title: 'Images', body: 'Flat 1,000 tokens per successful image, regardless of prompt length.' },
+                { icon: '🎬', title: 'Videos', body: 'Flat 8,000 tokens per successful video. Failed renders are refunded automatically.' },
+              ].map((c) => (
+                <GlassCard key={c.title} className="p-6">
+                  <div className="mb-3 text-2xl">{c.icon}</div>
+                  <h3 className="font-display text-base font-bold">{c.title}</h3>
+                  <p className="text-body-soft mt-1.5 text-sm leading-relaxed">{c.body}</p>
+                </GlassCard>
+              ))}
+            </div>
+          </section>
+
+          <section className="mt-20">
+            <h2 className="text-h2 text-center">Pay-as-you-go top-ups</h2>
+            <p className="text-body-soft mx-auto mt-3 max-w-2xl text-center">
+              One-time packs — no subscription, no auto-renewal. They stack on top of any plan.
+            </p>
+            <div className="mt-8 grid gap-5 sm:grid-cols-3">
+              {TOPUP_PACKS.map((pack) => (
+                <GlassCard key={pack.id} hover className="p-6">
+                  <h3 className="font-display text-base font-bold">{pack.name}</h3>
+                  <p className="text-body-soft mt-1 text-sm">{pack.tagline}</p>
+                  <div className="mt-4 flex items-baseline gap-2">
+                    <span className="text-num text-3xl">{formatInrRupees(pack.inrPaise)}</span>
+                    <span className="text-body-soft text-sm">one-time</span>
+                  </div>
+                  <p className="text-leaf mt-2 text-sm font-semibold">{formatTokens(pack.tokens)} tokens</p>
+                  <Link
+                    href={authed ? `/billing?pack=${pack.id}` : '/login'}
+                    className="btn-ghost mt-5 block rounded-full py-2 text-center text-sm font-semibold"
+                  >
+                    {authed ? `Buy ${pack.name}` : 'Sign in to buy'}
+                  </Link>
+                </GlassCard>
+              ))}
+            </div>
+          </section>
+
+          <section className="mt-20">
+            <div className="glass rounded-2xl p-7 text-center">
+              <h2 className="text-h2">Ways to pay</h2>
+              <p className="text-body-soft mx-auto mt-3 max-w-2xl leading-relaxed">
+                India: UPI, cards, netbanking and wallets in &#8377; via <span className="font-semibold">Razorpay</span>. Global customers:
+                international cards in USD via <span className="font-semibold">Stripe</span> at the live exchange rate shown above. Plan
+                subscriptions renew until cancelled; top-up packs never auto-renew.
+              </p>
+            </div>
+          </section>
         </div>
       </main>
     </div>

@@ -5,13 +5,13 @@ import { GlobalBackground } from '@/components/ui/global-background';
 import { HuzaifaAssistant } from '@/components/huzaifa-ai';
 
 export const metadata: Metadata = {
-  title: 'IamHujju — AI Image & Video Generation in India · Prepaid INR Tokens',
+  title: 'IamHujju — Unified AI Gateway for Chat, Image & Video',
   description:
-    'IamHujju (iamhujju.com) is an AI generation service: create images (FLUX.1) and videos (Wan 2.2) on our own GPUs and chat with frontier AI models. Prepaid token packs in Indian rupees via Razorpay — no subscription, free daily tier, automatic refunds on failed renders. Operated from India by Huzaifa Kazi.',
+    'One API for chat, image, and video models — across multiple providers. OpenAI-compatible chat API with streaming and multi-provider fallback, plus image and video generation on dedicated GPUs. Prepaid in ₹ via Razorpay or USD via Stripe. Operated from India by Huzaifa Kazi.',
   openGraph: {
-    title: 'IamHujju — AI images & video, prepaid in ₹',
+    title: 'IamHujju — Unified AI Gateway for Chat, Image & Video',
     description:
-      'Generate AI images and videos on our own GPUs. Prepaid token packs in Indian rupees via Razorpay. Free tier every day — failed renders auto-refunded.',
+      'One platform for chat, image, and video models across multiple providers. Prepaid tokens in ₹ (Razorpay) or USD (Stripe). Free daily tier — failed renders auto-refunded.',
     url: 'https://iamhujju.com',
     siteName: 'IamHujju',
     type: 'website',
@@ -29,7 +29,7 @@ const ORGANIZATION_JSONLD = {
       url: 'https://iamhujju.com',
       email: 'huzaifakazi1991@gmail.com',
       description:
-        'AI image and video generation service operated from India. Prepaid token packs in INR via Razorpay; renders run on company-owned GPUs.',
+        'Unified AI gateway for chat, image, and video models across multiple providers. OpenAI-compatible chat API, own-GPU media rendering, prepaid INR (Razorpay) and USD (Stripe) billing. Operated from India.',
       founder: { '@type': 'Person', name: 'Huzaifa Kazi' },
       address: { '@type': 'PostalAddress', addressCountry: 'IN' },
     },
@@ -49,7 +49,7 @@ const ORGANIZATION_JSONLD = {
           name: 'What is iamhujju.com?',
           acceptedAnswer: {
             '@type': 'Answer',
-            text: 'IamHujju is an AI generation service where users create images (FLUX.1 Schnell), videos (Wan 2.2 text-to-video) and chat with AI models. Renders run on the company’s own GPUs.',
+            text: 'IamHujju is a unified AI gateway: chat with frontier models through an OpenAI-compatible API, and generate images (FLUX.1 Schnell) and videos (Wan 2.2) on the company’s own GPUs — one account, one balance, multiple providers.',
           },
         },
         {
