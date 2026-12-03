@@ -73,7 +73,7 @@ export const modelUpsertSchema = z.object({
   providerId: z.string().min(1),
   slug: z.string().trim().min(1).max(120).regex(/^[a-zA-Z0-9._-]+$/, 'Use letters, numbers, dots, dashes and underscores.'),
   displayName: z.string().trim().min(1).max(120),
-  capability: z.enum(['chat', 'image', 'video', 'tts']).default('chat'),
+  capability: z.enum(['chat', 'image', 'video', 'tts', 'agent', 'embedding']).default('chat'),
   contextWindow: z.number().int().min(16).max(10_000_000).default(8192),
   maxOutputTokens: z.number().int().min(16).max(100_000).default(4096),
   costPer1kInput: z.number().min(0).max(1000).default(0),
@@ -82,6 +82,10 @@ export const modelUpsertSchema = z.object({
   tierRequired: z.enum(['free', 'pro', 'business']).default('free'),
   adminEnabled: z.boolean().default(false),
   displayOrder: z.number().int().min(0).max(10000).default(0),
+  // Operator-entered benchmark scores 0-100; null = no verified data (UI shows "—").
+  reliabilityScore: z.number().int().min(0).max(100).nullable().default(null),
+  speedScore: z.number().int().min(0).max(100).nullable().default(null),
+  intelligenceScore: z.number().int().min(0).max(100).nullable().default(null),
 });
 
 export const planUpdateSchema = z.object({

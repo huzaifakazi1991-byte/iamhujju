@@ -253,6 +253,11 @@ model Model {
   tierRequired      String   @default("free")  // minimum tier slug to use it
   adminEnabled      Boolean  @default(false)   // visible to users only when true
   displayOrder      Int      @default(0)
+  // Operator-entered benchmark scores 0-100 (e.g. Artificial Analysis).
+  // NULL = no verified data — the admin UI shows "—", never a guess.
+  reliabilityScore  Int?
+  speedScore        Int?
+  intelligenceScore Int?
   Provider          Provider @relation(fields: [providerId], references: [id])
   conversations     Conversation[]
   usage             UsageRecord[]
