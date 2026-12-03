@@ -5,6 +5,7 @@ import { GlobalBackground } from '@/components/ui/global-background';
 import { HuzaifaAssistant } from '@/components/huzaifa-ai';
 
 export const metadata: Metadata = {
+  metadataBase: new URL('https://iamhujju.com'),
   title: 'IamHujju — Unified AI Gateway for Chat, Image & Video',
   description:
     'One API for chat, image, and video models — across multiple providers. OpenAI-compatible chat API with streaming and multi-provider fallback, plus image and video generation on dedicated GPUs. Prepaid in ₹ via Razorpay or USD via Stripe. Operated from India by Huzaifa Kazi.',

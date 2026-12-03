@@ -31,7 +31,7 @@ const PILLARS = [
 ];
 
 const STEPS = [
-  { n: '1', title: 'Create an API key', body: 'Sign up, then generate a key in Dashboard → API Keys. Keys are shown once and stored hashed (SHA-256) on our servers.' },
+  { n: '1', title: 'Create an API key', body: 'Sign up, then generate a key in Dashboard → API Keys. Keys are shown once and stored hashed (SHA-256) on our servers — if you lose one, rotate it: it cannot be recovered.' },
   { n: '2', title: 'Call one endpoint', body: 'Send an OpenAI-style request with a model name — or use the Playground for image and video jobs.' },
   { n: '3', title: 'We route, retry, and bill', body: 'Requests route to the provider, fall back on failure, and settle against your prepaid token balance with an auditable ledger.' },
 ];
@@ -74,6 +74,19 @@ Authorization: Bearer YOUR_API_KEY`,
   }'
 
 # Yields OpenAI-style chunks, then: data: [DONE]`,
+  },
+  {
+    label: 'Async media job',
+    code: `# Images & video run as async jobs — create, then poll:
+curl -X POST https://iamhujju.com/api/v1/media/jobs \\
+  -H "Authorization: Bearer $IAMHUJJU_API_KEY" \\
+  -H "Content-Type: application/json" \\
+  -d '{"model":"flux-schnell","prompt":"A serene mountain lake at dawn"}'
+
+# → 202 with {"id":"ur_...","poll_url":"/api/v1/media/jobs/ur_..."}
+curl https://iamhujju.com/api/v1/media/jobs/ur_YOUR_JOB_ID \\
+  -H "Authorization: Bearer $IAMHUJJU_API_KEY"
+# Poll until "status":"completed" — includes the durable result URL`,
   },
   {
     label: 'Python (OpenAI SDK)',

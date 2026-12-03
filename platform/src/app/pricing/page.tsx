@@ -10,6 +10,12 @@ import { getFxRate } from '@/lib/fx';
 
 export const dynamic = 'force-dynamic';
 
+export const metadata = {
+  title: 'Pricing — IamHujju AI Gateway',
+  description: 'Prepaid token pricing for chat, image, and video AI. Chat is billed per token; images are a flat 1,000 tokens; videos a flat 8,000 tokens. Failed renders are refunded automatically.',
+  alternates: { canonical: '/pricing' },
+};
+
 // Numbers come from lib/plans.ts (single source of truth shared with seed + prompts);
 // only marketing copy is authored here.
 const PLAN_COPY: Record<string, { tagline: string; items: string[] }> = {
@@ -161,6 +167,18 @@ export default async function PricingPage() {
           </section>
 
           <section className="mt-20">
+            <div className="glass rounded-2xl p-7">
+              <h2 className="text-h2">Billing units, rounding &amp; settlement</h2>
+              <ul className="text-body-soft mt-4 flex flex-col gap-2.5 text-sm leading-relaxed">
+                <li className="flex items-start gap-2"><span className="text-leaf">•</span><span><span className="font-semibold">What a “token” means:</span> for chat, tokens are the standard language-model units reported for your request — input and output are metered separately and summed. Images and videos use the same wallet: an image costs a flat <span className="font-semibold">1,000 tokens</span>, a video a flat <span className="font-semibold">8,000 tokens</span> per successful render, regardless of prompt length or clip length.</span></li>
+                <li className="flex items-start gap-2"><span className="text-leaf">•</span><span><span className="font-semibold">Rounding &amp; minimums:</span> token usage is counted in whole tokens with no rounding-up games, and there are no hidden per-request minimums — chat is billed only for the tokens your request actually consumed, media only on success.</span></li>
+                <li className="flex items-start gap-2"><span className="text-leaf">•</span><span><span className="font-semibold">Reserved vs. settled:</span> when an image or video job starts, we reserve its known maximum charge before any GPU work begins; when the render finishes we settle the final charge and instantly release any unused reservation back to your balance. Chat requests settle their exact per-token cost when the response completes.</span></li>
+                <li className="flex items-start gap-2"><span className="text-leaf">•</span><span><span className="font-semibold">Failures cost nothing:</span> if a render fails before producing output, the reservation is released and nothing is charged — enforced by our billing ledger in code, not by a manual refund promise. Every request is settled exactly once (network retries can never double-charge you).</span></li>
+              </ul>
+            </div>
+          </section>
+
+          <section className="mt-12">
             <div className="glass rounded-2xl p-7 text-center">
               <h2 className="text-h2">Ways to pay</h2>
               <p className="text-body-soft mx-auto mt-3 max-w-2xl leading-relaxed">
