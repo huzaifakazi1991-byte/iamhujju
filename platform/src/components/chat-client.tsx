@@ -45,6 +45,19 @@ function ModePrefill({ onApply }: { onApply: (mode: string) => void }) {
   return null;
 }
 
+function ModelPrefill({ models, onApply }: { models: Model[]; onApply: (slug: string) => void }) {
+  const params = useSearchParams();
+  const applied = useRef<string | null>(null);
+  useEffect(() => {
+    const slug = params.get('model');
+    if (!slug || applied.current === slug) return;
+    if (!models.some((m) => m.slug === slug)) return;
+    applied.current = slug;
+    onApply(slug);
+  }, [params, models, onApply]);
+  return null;
+}
+
 function TemplatePrefill({ onApply }: { onApply: (prompt: string, title: string) => void }) {
   const params = useSearchParams();
   const appliedSlug = useRef<string | null>(null);
@@ -187,6 +200,14 @@ export function ChatClient() {
 
   function openUpgrade(msg: string) {
     setUpgradeMsg(msg);
+  }
+
+  function applyModelSlug(slug: string) {
+    const m = models.find((x) => x.slug === slug);
+    if (!m) return;
+    const cap = m.capability ?? 'chat';
+    setMode(cap === 'image' || cap === 'video' ? cap : 'chat');
+    setModelSlug(slug);
   }
 
   useEffect(() => {
@@ -612,6 +633,9 @@ export function ChatClient() {
       </Suspense>
       <Suspense fallback={null}>
         <ModePrefill onApply={(cap) => openCapability(cap as 'image' | 'video')} />
+      </Suspense>
+      <Suspense fallback={null}>
+        <ModelPrefill models={models} onApply={applyModelSlug} />
       </Suspense>
       <aside className={`glass-panel absolute inset-y-0 left-0 z-40 w-72 !rounded-none border-x-0 border-b-0 transform pt-20 transition-transform duration-[250ms] ease-[cubic-bezier(0.22,1,0.36,1)] md:static md:translate-x-0 md:pt-16 ${sidebarOpen ? 'translate-x-0' : '-translate-x-full md:translate-x-0'}`}>
         <div className="flex h-full flex-col p-4 -mt-10 md:mt-0">
