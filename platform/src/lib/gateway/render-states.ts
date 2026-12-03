@@ -121,6 +121,46 @@ export function settlementArithmetic(
 }
 
 /**
+ * Public REST status vocabulary for media jobs (GET /api/v1/media/jobs/{id}).
+ * Maps the internal RenderJob state machine to four customer-facing states.
+ * Pure and total: every RenderJobStatus maps to exactly one public state.
+ */
+export type PublicMediaJobStatus = 'queued' | 'reconciling' | 'running' | 'completed' | 'failed';
+
+export function mapRenderJobStatus(
+  status: RenderJobStatus,
+  resultUrl: string | null,
+  errorReason: string | null,
+): { status: PublicMediaJobStatus; resultUrl: string | null; error: string | null } {
+  switch (status) {
+    case 'prepared':
+    case 'submitting':
+      return { status: 'queued', resultUrl: null, error: null };
+    case 'submission_unknown':
+    case 'needs_review':
+      return { status: 'reconciling', resultUrl: null, error: null };
+    case 'accepted':
+    case 'running':
+      return { status: 'running', resultUrl: null, error: null };
+    case 'completed':
+    case 'settled':
+      return { status: 'completed', resultUrl, error: null };
+    case 'completed_late':
+      // Provider finished after the platform gave up; delivery/charging policy
+      // is pending — the media exists upstream but is not yet delivered.
+      return { status: 'reconciling', resultUrl: null, error: null };
+    case 'failed_provider':
+    case 'cancel_requested':
+    case 'released':
+      return { status: 'failed', resultUrl: null, error: errorReason ?? 'The render did not complete.' };
+    default: {
+      const exhaustive: never = status;
+      return { status: 'reconciling', resultUrl: null, error: String(exhaustive) };
+    }
+  }
+}
+
+/**
  * Extract "bucket/object-path" from a Supabase storage public URL so the
  * durable storage location is persisted alongside the job. Returns null for
  * non-Supabase URLs (they are still persisted as resultUrl verbatim).

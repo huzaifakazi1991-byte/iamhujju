@@ -58,7 +58,7 @@ export const conversationTruncateSchema = z.object({
 
 export const providerCreateSchema = z.object({
   name: z.string().trim().min(2).max(60).regex(/^[a-z0-9-]+$/, 'Use lowercase letters, numbers and dashes.'),
-  kind: z.enum(['mock', 'gemini', 'google', 'mistral', 'openai', 'anthropic', 'groq', 'xai', 'deepseek', 'openrouter', 'together', 'fireworks', 'perplexity', 'cerebras', 'selfhost', 'runpod-serverless', 'serverless', 'custom']).default('custom'),
+  kind: z.enum(['mock', 'gemini', 'google', 'mistral', 'openai', 'anthropic', 'groq', 'xai', 'deepseek', 'openrouter', 'together', 'fireworks', 'perplexity', 'cerebras', 'selfhost', 'runpod-serverless', 'serverless', 'fal', 'custom']).default('custom'),
   baseUrl: z.string().trim().url('Base URL must be a valid URL.').max(400).optional().or(z.literal('')),
   apiKey: z.string().trim().max(400).optional().or(z.literal('')),
 });
@@ -117,6 +117,22 @@ export const imageSchema = z.object({
   // §4 optional client-side idempotency key: scoped to the authenticated user
   // and bound to the request payload. Repeating the same key+payload returns
   // the existing render; reusing the key with a different payload is a 409.
+  clientRequestId: z
+    .string()
+    .trim()
+    .min(8)
+    .max(64)
+    .regex(/^[A-Za-z0-9_-]+$/, 'clientRequestId may only contain letters, digits, "_" and "-"')
+    .optional()
+    .nullable(),
+});
+
+// Public media-jobs REST contract (POST /api/v1/media/jobs): same shape as the
+// playground image schema — model slug, prompt, optional user-scoped
+// idempotency key.
+export const mediaJobCreateSchema = z.object({
+  model: z.string().trim().min(1).max(120),
+  prompt: z.string().trim().min(1).max(2000),
   clientRequestId: z
     .string()
     .trim()

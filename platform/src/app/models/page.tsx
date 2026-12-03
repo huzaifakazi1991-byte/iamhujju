@@ -94,6 +94,9 @@ export default async function ModelsPage() {
               <p className="text-body-soft mt-3 leading-relaxed">
                 You call models by their exact slug (shown next to each name above), e.g.{' '}
                 <code className="rounded bg-black/6 px-1.5 py-0.5 font-mono text-xs dark:bg-white/10">gemini-3.5-flash-lite</code>.
+                Upstream-hosted models use their provider model id as the slug — e.g. fal.ai models look
+                like{' '}<code className="rounded bg-black/6 px-1.5 py-0.5 font-mono text-xs dark:bg-white/10">fal-ai/flux-pro/v1.1</code>{' '}
+                and are invoked by that exact string.
                 Stable alias routing (<code className="rounded bg-black/6 px-1.5 py-0.5 font-mono text-xs dark:bg-white/10">chat.best</code>,{' '}
                 <code className="rounded bg-black/6 px-1.5 py-0.5 font-mono text-xs dark:bg-white/10">chat.cheap</code>,{' '}
                 <code className="rounded bg-black/6 px-1.5 py-0.5 font-mono text-xs dark:bg-white/10">image.best</code>) is on the{' '}
