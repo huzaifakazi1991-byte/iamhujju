@@ -101,6 +101,11 @@ const STATS = [
   { value: 'from \u20b911', label: 'per AI video (flat 8,000 tokens)' },
 ];
 
+const HERO_SNIPPET = `curl https://iamhujju.com/api/v1/chat/completions \\
+  -H "Authorization: Bearer $IAMHUJJU_API_KEY" \\
+  -H "Content-Type: application/json" \\
+  -d '{"model":"gemini-3.5-flash-lite","messages":[{"role":"user","content":"Hello!"}]}'`;
+
 const FAQ = [
   {
     q: 'What is IamHujju?',
@@ -172,7 +177,14 @@ export default function LandingPage() {
                 <Link href={authed ? '/keys' : '/signup'} className="btn-leaf px-8 py-3 text-base">
                   Get API key — free
                 </Link>
+                <Link href="/playground" className="btn-ghost px-8 py-3 text-base">Open Playground</Link>
                 <Link href="/docs" className="btn-ghost px-8 py-3 text-base">Read the docs</Link>
+              </div>
+              <p className="text-caption mt-3">
+                Creators → Playground · Developers → API &amp; docs
+              </p>
+              <div className="mx-auto mt-8 max-w-2xl">
+                <CodeTabs tabs={[{ label: 'One request — try it in seconds', code: HERO_SNIPPET }]} />
               </div>
             </LandingMotion>
           </div>
@@ -197,6 +209,10 @@ export default function LandingPage() {
               </p>
             </div>
             <CodeTabs tabs={QUICKSTART_TABS} />
+            <p className="text-body-soft mt-5 text-center text-sm">
+              Browse every model with per-token pricing on the{' '}
+              <Link href="/models" className="font-semibold text-leaf-deep hover:underline dark:text-leaf">Models page</Link>.
+            </p>
           </LandingMotion>
         </section>
 
@@ -248,7 +264,10 @@ export default function LandingPage() {
           <LandingMotion>
             <h2 className="text-h2 text-center">Routing &amp; reliability, built in</h2>
             <p className="text-body-soft mx-auto mt-3 max-w-2xl text-center">
-              The unglamorous work that keeps production apps alive — already done.
+              The unglamorous work that keeps production apps alive — already done. Media renders run on
+              our own GPUs, not a reseller, so we control the queue and capacity directly. Service is
+              best-effort while we grow: per-plan limits apply to every key, and formal SLAs are on the
+              roadmap.
             </p>
           </LandingMotion>
           <div className="mt-10 grid gap-5 sm:grid-cols-2">
