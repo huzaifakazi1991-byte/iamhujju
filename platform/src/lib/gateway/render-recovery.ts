@@ -1,6 +1,7 @@
 import { prisma } from '@/lib/db';
 import { settle, releaseRenderReservation } from '@/lib/gateway/run';
 import { getJobStatus, type RunpodStatusResult } from '@/lib/gateway/runpod-serverless';
+import { getFalJobStatus } from '@/lib/gateway/fal';
 import { getSelfhostJobStatus, type SelfhostStatusResult } from '@/lib/gateway/selfhost';
 import { decryptSecret } from '@/lib/crypto';
 import { casGuard, parseStorageKey, POLLABLE_RENDER_STATES, type RenderJobStatus } from '@/lib/gateway/render-states';
@@ -48,6 +49,7 @@ async function getProviderJobStatus(
   baseUrl: string | null,
   credential: string | null,
   jobId: string,
+  modelSlug: string,
 ): Promise<RunpodStatusResult | SelfhostStatusResult> {
   const kind = providerKind.trim().toLowerCase();
   if (kind === 'runpod-serverless' || kind === 'serverless') {
@@ -55,6 +57,12 @@ async function getProviderJobStatus(
   }
   if (kind === 'selfhost' || kind === 'self-hosted' || kind === 'gpu-worker') {
     return getSelfhostJobStatus(baseUrl, credential, jobId);
+  }
+  if (kind === 'fal' || kind === 'fal.ai') {
+    // fal request URLs are scoped to {base}/{owner}/{app} — the first two
+    // segments of the model id — so the sweep reconstructs them from the
+    // persisted model slug. Uncertainty maps to UNKNOWN (never a refund).
+    return getFalJobStatus(baseUrl, credential, jobId, modelSlug);
   }
   return { state: 'UNKNOWN', url: null, error: `provider kind "${providerKind}" has no polling contract` };
 }
@@ -193,6 +201,7 @@ async function reconcilePollableJob(job: {
     model.Provider.baseUrl,
     credential,
     job.providerJobId,
+    job.modelSlug,
   );
 
   if (status.state === 'COMPLETED') {

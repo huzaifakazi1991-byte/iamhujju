@@ -14,6 +14,7 @@ const COLUMNS: { title: string; links: { href: string; label: string; external?:
     title: 'Developers',
     links: [
       { href: '/docs', label: 'Documentation' },
+      { href: '/docs/api', label: 'API reference' },
       { href: '/docs#quickstart', label: 'Quickstart' },
       { href: '/docs#chat-api', label: 'Chat API' },
       { href: '/keys', label: 'API keys' },
