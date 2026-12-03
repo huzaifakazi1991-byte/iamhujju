@@ -64,17 +64,24 @@ function ProviderLogo({ kind, name }: { kind: string; name: string }) {
   );
 }
 
-function ScoreBar({ value, tone }: { value: number | null; tone: 'reliability' | 'speed' | 'intelligence' }) {
+function ScoreBar({ value, tone, compact = false }: { value: number | null; tone: 'reliability' | 'speed' | 'intelligence'; compact?: boolean }) {
   const color = tone === 'reliability' ? 'bg-green-500' : tone === 'speed' ? 'bg-sky-500' : 'bg-purple-500';
+  const label = tone === 'reliability' ? 'Rel' : tone === 'speed' ? 'Spd' : 'Int';
   if (value == null) {
-    return <span className="text-body-soft text-xs" title="No benchmark score entered yet">—</span>;
+    return (
+      <div className={`flex items-center gap-1.5 ${compact ? 'text-[11px]' : 'text-xs'}`} title={`${tone}: no benchmark score entered yet`}>
+        <span className="text-body-soft w-7">{label}</span>
+        <span className="text-body-soft">—</span>
+      </div>
+    );
   }
   return (
-    <div className="flex items-center gap-2" title={`${tone}: ${value}/100`}>
-      <div className="h-1.5 w-16 overflow-hidden rounded-full bg-black/10 dark:bg-white/10">
+    <div className={`flex items-center gap-1.5 ${compact ? 'text-[11px]' : 'text-xs'}`} title={`${tone}: ${value}/100`}>
+      <span className="text-body-soft w-7">{label}</span>
+      <div className={`overflow-hidden rounded-full bg-black/10 dark:bg-white/10 ${compact ? 'h-1 w-12' : 'h-1.5 w-16'}`}>
         <div className={`h-full rounded-full ${color}`} style={{ width: `${value}%` }} />
       </div>
-      <span className="w-7 text-right font-mono text-xs">{value}</span>
+      <span className="w-6 text-right font-mono">{value}</span>
     </div>
   );
 }
@@ -157,57 +164,65 @@ export function ModelGroups({ groups }: { groups: ModelGroup[] }) {
 
             {!isCollapsed && (
               <div className="glass mt-3 overflow-x-auto rounded-2xl">
-                <table className="w-full min-w-[1080px] text-sm">
+                <table className="w-full min-w-[860px] text-sm">
                   <thead>
                     <tr className="border-b border-black/8 text-left text-caption dark:border-white/10">
-                      <th className="px-4 py-3">Model</th>
-                      <th className="px-4 py-3">Status</th>
-                      <th className="px-4 py-3">Reliability</th>
-                      <th className="px-4 py-3">Speed</th>
-                      <th className="px-4 py-3">Intelligence</th>
-                      <th className="px-4 py-3">Avg score</th>
-                      <th className="px-4 py-3">Usage (24h)</th>
-                      <th className="px-4 py-3">Context</th>
-                      <th className="px-4 py-3">Price</th>
-                      <th className="px-4 py-3">Tier</th>
-                      <th className="px-4 py-3" aria-label="Actions" />
+                      <th className="px-3 py-3">Model</th>
+                      <th className="px-3 py-3">Status</th>
+                      <th className="px-3 py-3">Benchmarks</th>
+                      <th className="px-3 py-3">Usage (24h)</th>
+                      <th className="px-3 py-3">Price</th>
+                      <th className="px-3 py-3 pr-4" aria-label="Actions" />
                     </tr>
                   </thead>
                   <tbody>
                     {g.models.map((m) => {
                       const scores = [m.reliabilityScore, m.speedScore, m.intelligenceScore].filter((v): v is number => v != null);
                       const avg = scores.length > 0 ? scores.reduce((a, b) => a + b, 0) / scores.length : null;
-                      const mode = m.capability === 'chat' ? 'Sync · SSE streaming' : 'Async job';
+                      const hasScores = scores.length > 0;
+                      const mode = m.capability === 'chat' ? 'Sync · SSE' : 'Async job';
+                      const ctx = m.capability === 'chat' ? ` · ${formatTokens(m.contextWindow)} ctx` : '';
                       return (
-                        <tr key={m.id} className="border-b border-black/5 last:border-0 dark:border-white/5">
-                          <td className="px-4 py-3">
+                        <tr key={m.id} className="border-b border-black/5 last:border-0 align-top dark:border-white/5">
+                          <td className="px-3 py-3">
                             <div className="flex items-center gap-2.5">
                               <ProviderLogo kind={m.providerKind} name={m.provider} />
-                              <div>
-                                <div className="font-medium">{m.displayName}</div>
+                              <div className="min-w-0">
+                                <div className="truncate font-medium">{m.displayName}</div>
                                 <span className="text-body-soft font-mono text-xs">{m.slug}</span>
                               </div>
                             </div>
-                            <div className="text-body-soft mt-0.5 ml-8 text-xs">{m.provider} · {mode}</div>
+                            <div className="text-body-soft mt-0.5 ml-[30px] text-xs">{m.provider} · {mode}{ctx}</div>
                           </td>
-                          <td className="px-4 py-3">
+                          <td className="px-3 py-3">
                             <span
                               className="inline-flex items-center gap-1.5 whitespace-nowrap"
                               title={`${m.status.label} — ${m.status.detail}`}
                             >
-                              <span className={`inline-block h-2 w-2 rounded-full ${STATE_DOT[m.status.state] ?? STATE_DOT.idle}`} />
+                              <span className={`inline-block h-2 w-2 shrink-0 rounded-full ${STATE_DOT[m.status.state] ?? STATE_DOT.idle}`} />
                               {m.status.label}
                             </span>
                           </td>
-                          <td className="px-4 py-3"><ScoreBar value={m.reliabilityScore} tone="reliability" /></td>
-                          <td className="px-4 py-3"><ScoreBar value={m.speedScore} tone="speed" /></td>
-                          <td className="px-4 py-3"><ScoreBar value={m.intelligenceScore} tone="intelligence" /></td>
-                          <td className="px-4 py-3 font-mono">{avg != null ? avg.toFixed(1) : '—'}</td>
-                          <td className="text-body-soft px-4 py-3 whitespace-nowrap">{usageCell(m.stats)}</td>
-                          <td className="text-body-soft px-4 py-3">{m.capability === 'chat' ? `${formatTokens(m.contextWindow)} tok` : '—'}</td>
-                          <td className="px-4 py-3 whitespace-nowrap">{priceLabel(m.capability, m.flatCostTokens)}</td>
-                          <td className="px-4 py-3">{TIER_LABEL[m.tierRequired] ?? m.tierRequired}</td>
-                          <td className="px-4 py-3 text-right">
+                          <td className="px-3 py-3">
+                            {hasScores ? (
+                              <div className="space-y-1">
+                                <ScoreBar value={m.reliabilityScore} tone="reliability" compact />
+                                <ScoreBar value={m.speedScore} tone="speed" compact />
+                                <ScoreBar value={m.intelligenceScore} tone="intelligence" compact />
+                                <div className="text-[11px] font-semibold">Avg {avg!.toFixed(1)}</div>
+                              </div>
+                            ) : (
+                              <span className="text-body-soft text-xs" title="No benchmark scores published yet">—</span>
+                            )}
+                          </td>
+                          <td className="text-body-soft px-3 py-3 text-xs whitespace-nowrap">{usageCell(m.stats)}</td>
+                          <td className="px-3 py-3">
+                            <div className="whitespace-nowrap">{priceLabel(m.capability, m.flatCostTokens)}</div>
+                            <span className="text-caption mt-1 inline-block rounded-full bg-black/5 px-2 py-0.5 text-[11px] dark:bg-white/10">
+                              {TIER_LABEL[m.tierRequired] ?? m.tierRequired}
+                            </span>
+                          </td>
+                          <td className="px-3 py-3 pr-4 text-right">
                             {m.capability === 'chat' && (
                               <Link
                                 href={`/playground?model=${encodeURIComponent(m.slug)}`}
