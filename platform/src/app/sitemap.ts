@@ -3,7 +3,7 @@ import { env } from '@/lib/env';
 
 export default function sitemap(): MetadataRoute.Sitemap {
   const base = env.appUrl;
-  const routes = ['', '/pricing', '/login', '/signup', '/privacy', '/terms'];
+  const routes = ['', '/product', '/models', '/pricing', '/docs', '/status', '/security', '/login', '/signup', '/privacy', '/terms', '/aup'];
   return routes.map((path) => ({
     url: `${base}${path}`,
     lastModified: new Date(),
