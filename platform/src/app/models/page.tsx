@@ -1,11 +1,51 @@
 import Link from 'next/link';
+import { unstable_cache } from 'next/cache';
 import { Nav } from '@/components/nav';
 import { SiteFooter } from '@/components/site-footer';
 import { ModelGroups, type ModelGroup, type PublicModelRow } from '@/components/model-groups';
 import { prisma } from '@/lib/db';
-import { computeUsageStats24h, deriveModelStatus, emptyStats } from '@/lib/model-status';
+import { computeUsageStats24h, deriveModelStatus } from '@/lib/model-status';
 
 export const dynamic = 'force-dynamic';
+
+// The page stays fully server-rendered, but its (slow, DB-bound) data load is
+// cached for 5 minutes — repeat visits from crawlers and customers are served
+// fast even when the database connection is cold.
+const getPublicModelRows = unstable_cache(
+  async (): Promise<PublicModelRow[]> => {
+    const [models, statsByModel] = await Promise.all([
+      prisma.model.findMany({
+        where: { adminEnabled: true, Provider: { enabled: true } },
+        include: { Provider: { select: { name: true, enabled: true, kind: true, lastTestAt: true, lastTestOk: true } } },
+        orderBy: [{ capability: 'asc' }, { displayOrder: 'asc' }, { displayName: 'asc' }],
+      }),
+      computeUsageStats24h(),
+    ]);
+    const now = new Date();
+    return models.map((m) => {
+      const stats = statsByModel.get(m.id) ?? { requests24h: 0, tokens24h: 0, errors24h: 0, avgLatencyMs: null };
+      return {
+        id: m.id,
+        slug: m.slug,
+        displayName: m.displayName,
+        capability: m.capability,
+        provider: m.Provider.name,
+        providerKind: m.Provider.kind,
+        contextWindow: m.contextWindow,
+        maxOutputTokens: m.maxOutputTokens,
+        tierRequired: m.tierRequired,
+        flatCostTokens: m.flatCostTokens,
+        reliabilityScore: m.reliabilityScore,
+        speedScore: m.speedScore,
+        intelligenceScore: m.intelligenceScore,
+        status: deriveModelStatus(m.Provider, stats, now),
+        stats,
+      };
+    });
+  },
+  ['public-model-rows'],
+  { revalidate: 300, tags: ['models-page'] },
+);
 
 export const metadata = {
   title: 'Models — IamHujju AI Gateway',
@@ -15,37 +55,12 @@ export const metadata = {
 const CAP_LABEL: Record<string, string> = { chat: '💬 Chat', image: '🖼️ Image', video: '🎬 Video', agent: '🤖 Agent', embedding: '🧭 Embedding', tts: '🔊 TTS' };
 
 export default async function ModelsPage() {
-  const [models, statsByModel] = await Promise.all([
-    prisma.model.findMany({
-      where: { adminEnabled: true, Provider: { enabled: true } },
-      include: { Provider: { select: { name: true, enabled: true, kind: true, lastTestAt: true, lastTestOk: true } } },
-      orderBy: [{ capability: 'asc' }, { displayOrder: 'asc' }, { displayName: 'asc' }],
-    }),
-    computeUsageStats24h(),
-  ]);
+  const models = await getPublicModelRows();
 
   const groups = new Map<string, ModelGroup>();
   for (const m of models) {
-    const stats = statsByModel.get(m.id) ?? emptyStats();
-    const row: PublicModelRow = {
-      id: m.id,
-      slug: m.slug,
-      displayName: m.displayName,
-      capability: m.capability,
-      provider: m.Provider.name,
-      providerKind: m.Provider.kind,
-      contextWindow: m.contextWindow,
-      maxOutputTokens: m.maxOutputTokens,
-      tierRequired: m.tierRequired,
-      flatCostTokens: m.flatCostTokens,
-      reliabilityScore: m.reliabilityScore,
-      speedScore: m.speedScore,
-      intelligenceScore: m.intelligenceScore,
-      status: deriveModelStatus(m.Provider, stats),
-      stats,
-    };
     const g = groups.get(m.capability) ?? { capability: m.capability, label: CAP_LABEL[m.capability] ?? m.capability, models: [] };
-    g.models.push(row);
+    g.models.push(m);
     groups.set(m.capability, g);
   }
 
