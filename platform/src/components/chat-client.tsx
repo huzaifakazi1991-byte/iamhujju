@@ -86,7 +86,7 @@ function IconUndo() {
 
 type Model = { id: string; slug: string; displayName: string; provider: string; capability: string; tierRequired: string; contextWindow: number; maxOutputTokens: number };
 type Conversation = { id: string; title: string | null; updatedAt: string };
-type Msg = { role: 'user' | 'assistant' | 'system'; content: string; files?: string[]; imageUrl?: string; videoUrl?: string; note?: string };
+type Msg = { role: 'user' | 'assistant' | 'system'; content: string; files?: string[]; imageUrl?: string; videoUrl?: string; note?: string; model?: string };
 type Attachment =
   | { id: string; kind: 'text'; name: string; data: string; truncated: boolean }
   | { id: string; kind: 'image'; name: string; data: string };
@@ -432,6 +432,7 @@ export function ChatClient() {
     const controller = new AbortController();
     abortRef.current = controller;
     let assistantText = '';
+    let effectiveModel = modelSlug;
     try {
       await streamChat(
         { model: modelSlug, messages: payload.filter((m) => m.role !== 'system'), conversationId, workspaceId },
@@ -439,6 +440,7 @@ export function ChatClient() {
           const type = ev.type as string;
           if (type === 'meta' && typeof ev.conversationId === 'string') {
             setConversationId(ev.conversationId);
+            if (typeof ev.model === 'string') effectiveModel = ev.model;
             setConversations((c) =>
               c.some((x) => x.id === ev.conversationId)
                 ? c
@@ -446,13 +448,13 @@ export function ChatClient() {
             );
           } else if (type === 'delta' && typeof ev.text === 'string') {
             assistantText += ev.text;
-            setMessages([...history, { role: 'assistant', content: assistantText }]);
+            setMessages([...history, { role: 'assistant', content: assistantText, model: effectiveModel }]);
           } else if (type === 'done') {
             handleDone(ev);
           } else if (type === 'notice') {
             // The gateway automatically failed over to another model.
             toast(String(ev.message ?? 'Switched model'), 'info');
-            if (typeof ev.to === 'string') setModelSlug(ev.to);
+            if (typeof ev.to === 'string') { setModelSlug(ev.to); effectiveModel = ev.to; }
           } else if (type === 'error') {
             toast(String(ev.message ?? 'Provider error'), 'error');
           }
@@ -485,6 +487,7 @@ export function ChatClient() {
     setStreaming(true);
     const controller = new AbortController();
     abortRef.current = controller;
+    let effectiveModel = modelSlug;
     try {
       await streamImage(
         { model: modelSlug, prompt, conversationId, workspaceId },
@@ -492,6 +495,7 @@ export function ChatClient() {
           const type = ev.type as string;
           if (type === 'meta' && typeof ev.conversationId === 'string') {
             setConversationId(ev.conversationId);
+            if (typeof ev.model === 'string') effectiveModel = ev.model;
             setConversations((c) =>
               c.some((x) => x.id === ev.conversationId)
                 ? c
@@ -499,7 +503,7 @@ export function ChatClient() {
             );
           } else if (type === 'image' && typeof ev.url === 'string') {
             const isVideo = ev.kind === 'video';
-            setMessages([...history, { role: 'assistant', content: String(ev.note ?? ''), ...(isVideo ? { videoUrl: ev.url } : { imageUrl: ev.url }), note: ev.note ? String(ev.note) : undefined }]);
+            setMessages([...history, { role: 'assistant', content: String(ev.note ?? ''), ...(isVideo ? { videoUrl: ev.url } : { imageUrl: ev.url }), note: ev.note ? String(ev.note) : undefined, model: effectiveModel }]);
           } else if (type === 'done') {
             handleDone(ev);
             if (ev.status === 'error' && typeof ev.error === 'string') toast(ev.error, 'error');
@@ -537,6 +541,7 @@ export function ChatClient() {
     setStreaming(true);
     const controller = new AbortController();
     abortRef.current = controller;
+    const effectiveModel = capModel.slug;
     try {
       await streamImage(
         { model: capModel.slug, prompt: action.prompt, conversationId, workspaceId },
@@ -545,7 +550,7 @@ export function ChatClient() {
           if (type === 'meta' && typeof ev.conversationId === 'string') setConversationId(ev.conversationId);
           else if (type === 'image' && typeof ev.url === 'string') {
             const isVideo = ev.kind === 'video';
-            setMessages([...history, { role: 'assistant', content: String(ev.note ?? ''), ...(isVideo ? { videoUrl: ev.url } : { imageUrl: ev.url }), note: ev.note ? String(ev.note) : undefined }]);
+            setMessages([...history, { role: 'assistant', content: String(ev.note ?? ''), ...(isVideo ? { videoUrl: ev.url } : { imageUrl: ev.url }), note: ev.note ? String(ev.note) : undefined, model: effectiveModel }]);
           } else if (type === 'done') {
             handleDone(ev);
             if (ev.status === 'error' && typeof ev.error === 'string') toast(ev.error, 'error');
@@ -572,6 +577,7 @@ export function ChatClient() {
   }
 
   const currentModel = models.find((m) => m.slug === modelSlug);
+  const modelLabel = (slug: string) => models.find((mm) => mm.slug === slug)?.displayName ?? slug;
   const modeModels = models.filter((m) => (mode === 'chat' ? (m.capability ?? 'chat') === 'chat' : m.capability === mode));
   const groupedModeModels = useMemo(() => {
     const groups = new Map<string, Model[]>();
@@ -830,6 +836,9 @@ export function ChatClient() {
                     );
                   })()}
                 </div>
+                {m.role === 'assistant' && m.model && (
+                  <div className="mt-1 text-[11px] text-ink-soft dark:text-white/40">{modelLabel(m.model)}</div>
+                )}
                 {m.role === 'user' ? (
                   <div className="mt-1 flex items-center gap-0.5">
                     <button
